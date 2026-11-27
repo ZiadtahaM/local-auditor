@@ -9,6 +9,7 @@ import {
 import { applyPricingToSession, loadPricingCatalog } from '../core/pricing.js';
 import type { AgentId, ParseWarning, ParserStatus, Session } from '../core/types.js';
 import { claudeCodeParser } from './claude-code.js';
+import { codexParser } from './codex.js';
 import type { AgentParser, DiscoveredSource, ParseContext } from './types.js';
 
 export interface ScanOptions {
@@ -21,7 +22,7 @@ export interface ScanOptions {
   platform?: NodeJS.Platform;
 }
 
-const BUILT_IN_PARSERS: AgentParser[] = [claudeCodeParser];
+const BUILT_IN_PARSERS: AgentParser[] = [claudeCodeParser, codexParser];
 
 export function getBuiltInParsers(): AgentParser[] {
   return [...BUILT_IN_PARSERS];
