@@ -1,0 +1,4 @@
+{"event":"launched","properties":{"version":"0.82.0"},"timestamp":"2026-11-26T15:00:00.000Z"}
+{"event":"message_send","session_id":"aider-ana-001","timestamp":"2026-11-26T15:00:05.000Z","properties":{"main_model":"claude-3-5-sonnet","prompt_tokens":2400,"completion_tokens":420,"cache_read_tokens":800,"total_cost":0.0147,"prompt":"Refactor retry backoff helper"}}
+{malformed-json-line
+{"event":"message_send","session_id":"aider-ana-001","timestamp":"2026-11-26T15:00:25.000Z","model":"claude-3-5-sonnet","prompt_tokens":1800,"completion_tokens":310,"cost":0.0101,"prompt":"Update unit test assertions"}
