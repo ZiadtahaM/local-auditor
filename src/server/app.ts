@@ -81,11 +81,15 @@ const ASSET_EXTENSIONS = new Set([
 ]);
 
 function resolveDefaultStaticDir(): string {
-  const siblingWeb = fileURLToPath(new URL('../web', import.meta.url));
-  if (fsSync.existsSync(siblingWeb)) {
-    return siblingWeb;
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const runningFromDist = path.basename(path.dirname(moduleDir)) === 'dist';
+  if (runningFromDist) {
+    const siblingWeb = path.resolve(moduleDir, '../web');
+    if (fsSync.existsSync(siblingWeb)) {
+      return siblingWeb;
+    }
   }
-  const distWebFromSrc = fileURLToPath(new URL('../../dist/web', import.meta.url));
+  const distWebFromSrc = path.resolve(moduleDir, '../../dist/web');
   if (fsSync.existsSync(distWebFromSrc)) {
     return distWebFromSrc;
   }
@@ -147,7 +151,10 @@ function inspectRawPath(rawUrl: string): { ok: true; pathname: string } | { ok: 
 
 function isPathInsideRoot(rootDir: string, targetPath: string): boolean {
   const rel = path.relative(rootDir, targetPath);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return (
+    rel === '' ||
+    (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
 }
 
 function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void {
@@ -367,6 +374,7 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
 
   let snapshot: AuditSnapshot | null = null;
   let inFlightLoad: Promise<AuditSnapshot> | null = null;
+  let loadGeneration = 0;
 
   async function loadSnapshot(forceNoCache = false): Promise<AuditSnapshot> {
     if (isDemo) {
@@ -391,34 +399,34 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
     };
   }
 
+  function startLoad(forceNoCache: boolean): Promise<AuditSnapshot> {
+    const gen = ++loadGeneration;
+    const promise = loadSnapshot(forceNoCache)
+      .then((loaded) => {
+        if (gen === loadGeneration) {
+          snapshot = loaded;
+        }
+        return loaded;
+      })
+      .finally(() => {
+        if (inFlightLoad === promise) {
+          inFlightLoad = null;
+        }
+      });
+    inFlightLoad = promise;
+    return promise;
+  }
+
   async function ensureSnapshot(): Promise<AuditSnapshot> {
     if (snapshot) {
       return snapshot;
     }
-    if (!inFlightLoad) {
-      inFlightLoad = loadSnapshot(false)
-        .then((loaded) => {
-          snapshot = loaded;
-          return loaded;
-        })
-        .finally(() => {
-          inFlightLoad = null;
-        });
-    }
-    return inFlightLoad;
+    return inFlightLoad ?? startLoad(false);
   }
 
   async function reloadSnapshot(forceNoCache: boolean): Promise<AuditSnapshot> {
     snapshot = null;
-    inFlightLoad = loadSnapshot(forceNoCache)
-      .then((loaded) => {
-        snapshot = loaded;
-        return loaded;
-      })
-      .finally(() => {
-        inFlightLoad = null;
-      });
-    return inFlightLoad;
+    return startLoad(forceNoCache);
   }
 
   function applyFiltersAndRedact(current: AuditSnapshot, query: ParsedQuery) {
