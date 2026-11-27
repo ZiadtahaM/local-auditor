@@ -1,0 +1,30 @@
+{
+  "name": "local-auditor",
+  "version": "0.1.0",
+  "description": "100% offline AI coding agent cost & waste auditor for Claude Code, Codex CLI, Cursor, and Aider",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "local-auditor": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "npm run build:cli && npm run build:web",
+    "build:cli": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then(fs => { fs.mkdirSync('dist/core', { recursive: true }); fs.copyFileSync('src/core/pricing.json', 'dist/core/pricing.json'); })\"",
+    "build:web": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
