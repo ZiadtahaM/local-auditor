@@ -3,6 +3,26 @@
   "version": "0.1.0",
   "description": "100% offline AI coding agent cost & waste auditor for Claude Code, Codex CLI, Cursor, and Aider",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/efelances/local-auditor.git"
+  },
+  "homepage": "https://github.com/efelances/local-auditor#readme",
+  "bugs": {
+    "url": "https://github.com/efelances/local-auditor/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "aider",
+    "token-usage",
+    "cost-auditor",
+    "cli",
+    "dashboard",
+    "offline"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.5.0"
@@ -13,7 +33,8 @@
   "files": [
     "dist",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "SECURITY.md"
   ],
   "scripts": {
     "build": "npm run build:cli && npm run build:web",

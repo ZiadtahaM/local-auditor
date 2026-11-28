@@ -18,6 +18,15 @@ npx local-auditor --demo
 npx local-auditor ui --demo
 ```
 
+Or run directly from this GitHub repository:
+
+```bash
+git clone https://github.com/efelances/local-auditor.git
+cd local-auditor
+npm install && npm run build
+node dist/cli/index.js ui --demo
+```
+
 Audit your own local agent sessions:
 
 ```bash
@@ -38,9 +47,9 @@ npx local-auditor ui
 ## Privacy & Offline Guarantee
 
 - **100% Offline, 0 Network Requests:** `local-auditor` makes zero outbound HTTP requests, zero telemetry calls, and loads zero external fonts, analytics, or CDN scripts in its web UI.
-- **Local-Only Server:** `local-auditor ui` binds strictly to `127.0.0.1` and validates the `Host` header (`127.0.0.1` / `localhost`) to protect against DNS-rebinding attacks.
-- **Read-Only Log Access:** Agent logs are never modified. If Cursor holds a write lock on `state.vscdb`, `local-auditor` copies the SQLite database to a temporary directory, reads it, and cleans up immediately.
-- **One-Click Privacy Mode (`--redact`):** Masks `projectPath` (`[project-1]`), `projectName` (`project-<hash>`), `ToolCall.target`, `Turn.promptPreview` (`[redacted]`), and home directory prefixes in source paths — safe for screenshots and bug reports.
+- **Hardened Local-Only Server:** `local-auditor ui` binds strictly to `127.0.0.1`, validates `Host` (`127.0.0.1` / `localhost`) to prevent DNS rebinding, blocks cross-site `Origin` / `Sec-Fetch-Site` CSRF requests, and serves strict `Content-Security-Policy` + `X-Frame-Options: DENY` headers. See [SECURITY.md](./SECURITY.md) for the full threat model.
+- **Read-Only Log Access:** Agent logs are never modified. If Cursor holds a write lock on `state.vscdb`, `local-auditor` copies the SQLite database to a `0700`/`0600` temporary directory, reads it, and cleans up immediately (and on exit).
+- **One-Click Privacy Mode (`--redact`):** Masks `projectPath` (`[project-1]`), `projectName` (`project-<hash>`), `ToolCall.target`, `Turn.promptPreview` (`[redacted]`), path-bearing IDs, home/non-home paths, and common leaked secrets (API keys, JWTs, GitHub/AWS tokens, DB passwords, PEM blocks) across CLI, JSON, and UI outputs.
 
 ---
 
@@ -108,11 +117,12 @@ local-auditor [command] [options]
 
 The web dashboard is prebuilt into `dist/web/` and served directly from the Node.js HTTP server on `http://127.0.0.1:4747`:
 
-- **Overview:** KPI cards (Total Cost, Total Tokens, Potential Waste Saved, Sessions Audited), exact vs. estimated accounting bar, interactive daily stacked SVG chart (Cost / Tokens toggle), and clickable breakdown tables by Agent, Project, and Model.
+- **Simple & Advanced View Modes:** Starts in a calm **Simple** view (Total Spend, Potential Savings, Top Project, Daily Spend, and Top Issues), with a one-click **Advanced** toggle in the header for full token splits (`in`/`out`/`cacheR`/`cacheW`), model breakdowns, exact/estimated accounting bars, and parser diagnostics.
+- **Overview:** KPI cards, exact vs. estimated accounting bar, interactive daily stacked SVG chart, and clickable breakdown tables by Agent, Project, and Model.
 - **Waste & Loops:** Filterable feed of `AuditFinding` cards by rule and severity, with one-click **Inspect Turn →** deep-linking straight to the offending turn.
 - **Sessions:** Searchable, server-sortable session table with subagent tags, accuracy badges, cost source indicators, and finding counts.
 - **Session Inspector:** Turn-by-turn token waterfall (`input` / `cacheRead` / `cacheWrite` / `output`), expandable tool-call timeline with highlighted error snippets, inline finding badges, and prompt previews.
-- **Global Controls:** Date range (`7d`, `30d`, `All`), Agent multi-select, Project dropdown, **Privacy Mode** (`?redact=1`) toggle, **Rescan** button (`POST /api/rescan`), and **DEMO MODE** banner.
+- **Global Controls:** **Simple / Advanced** mode switch, Date range (`7d`, `30d`, `All`), Agent multi-select, Project dropdown, **Privacy Mode** (`?redact=1`) toggle, **Rescan** button (`POST /api/rescan`), and **DEMO MODE** banner.
 
 ---
 
