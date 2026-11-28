@@ -138,7 +138,7 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
                     Cost{sortArrow('cost')}
                   </button>
                 </th>
-                <th className="px-4 py-3 font-center text-center font-medium">Accuracy</th>
+                <th className="px-4 py-3 text-center font-medium">Accuracy</th>
                 <th className="px-4 py-3 text-right font-medium">
                   <button
                     type="button"

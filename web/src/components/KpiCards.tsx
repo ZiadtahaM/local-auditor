@@ -8,6 +8,12 @@ interface KpiCardsProps {
 
 export function KpiCards({ totals, accuracy }: KpiCardsProps) {
   const wastePct = totals.costUsd > 0 ? (totals.wastedUsd / totals.costUsd) * 100 : 0;
+  const tokenAccuracyLabel =
+    totals.tokens.accuracy === 'exact'
+      ? 'exact'
+      : accuracy.exactTokens === 0 && accuracy.estimatedTokens > 0
+        ? 'estimated'
+        : 'mixed';
 
   return (
     <section aria-label="Key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -43,7 +49,7 @@ export function KpiCards({ totals, accuracy }: KpiCardsProps) {
                 : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
             }`}
           >
-            {totals.tokens.accuracy === 'exact' ? 'exact' : 'mixed'}
+            {tokenAccuracyLabel}
           </span>
         </div>
         <div

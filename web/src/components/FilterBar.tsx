@@ -242,8 +242,8 @@ export function FilterBar({
                 className="rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none"
               >
                 <option value="">All projects</option>
-                {projects.map((p) => (
-                  <option key={p} value={p}>
+                {projects.map((p, index) => (
+                  <option key={`${p}-${index}`} value={p}>
                     {p}
                   </option>
                 ))}

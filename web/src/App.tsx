@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OverviewMetrics } from '../../src/core/types.js';
 import { fetchOverview, postRescan, type DashboardFilters } from './api';
 import { FilterBar, type ActiveRoute } from './components/FilterBar';
@@ -61,6 +61,16 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [rescanning, setRescanning] = useState(false);
   const [rescanNotice, setRescanNotice] = useState<string | null>(null);
+  const prevRedactRef = useRef(filters.redact);
+  const rescanTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -108,6 +118,11 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const redactChanged = prevRedactRef.current !== filters.redact;
+    prevRedactRef.current = filters.redact;
+    if (redactChanged) {
+      setKnownProjects([]);
+    }
     setOverviewLoading(true);
     setOverviewError(null);
     fetchOverview(filters)
@@ -115,8 +130,13 @@ export function App() {
         if (cancelled) return;
         setOverview(res);
         setOverviewLoading(false);
-        const names = res.byProject.map((p) => p.projectName).filter(Boolean);
-        if (!filters.project && filters.agents.length === 0 && filters.range === 'all') {
+        const names = Array.from(
+          new Set(res.byProject.map((p) => p.projectName).filter(Boolean)),
+        ).sort();
+        if (
+          redactChanged ||
+          (!filters.project && filters.agents.length === 0 && filters.range === 'all')
+        ) {
           setKnownProjects(names);
         } else {
           setKnownProjects((prev) => Array.from(new Set([...prev, ...names])).sort());
@@ -133,6 +153,10 @@ export function App() {
   }, [filters, refreshKey]);
 
   const handleRescan = useCallback(async () => {
+    if (rescanTimerRef.current !== null) {
+      window.clearTimeout(rescanTimerRef.current);
+      rescanTimerRef.current = null;
+    }
     setRescanning(true);
     setRescanNotice(null);
     try {
@@ -141,7 +165,10 @@ export function App() {
       setRescanNotice(
         `Rescanned ${res.sessionsCount} sessions (${res.findingsCount} findings)`,
       );
-      setTimeout(() => setRescanNotice(null), 4000);
+      rescanTimerRef.current = window.setTimeout(() => {
+        rescanTimerRef.current = null;
+        setRescanNotice(null);
+      }, 4000);
     } catch (err) {
       setRescanNotice(
         `Rescan failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -153,14 +180,15 @@ export function App() {
 
   const handleChangeFilters = useCallback(
     (next: DashboardFilters) => {
-      // Clear selected project if Privacy Mode toggled so redacted alias names don't filter out everything
-      if (next.redact !== filters.redact && filters.project) {
+      // Reset project list and selected project when Privacy Mode toggles so unredacted names never linger
+      if (next.redact !== filters.redact) {
+        setKnownProjects([]);
         setFilters({ ...next, project: '' });
       } else {
         setFilters(next);
       }
     },
-    [filters.project, filters.redact],
+    [filters.redact],
   );
 
   return (
