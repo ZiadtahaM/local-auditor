@@ -1,6 +1,19 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runCli, type CliIO } from '../../src/cli/commands.js';
 import type { AuditFinding, OverviewMetrics, ParserStatus, SessionSummary } from '../../src/core/types.js';
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting after ${timeoutMs}ms`);
+    }
+    await new Promise((r) => setTimeout(r, 15));
+  }
+}
 
 function createCaptureIO(extra: Partial<CliIO> = {}): {
   io: CliIO;
@@ -244,7 +257,7 @@ describe('local-auditor CLI', () => {
     });
 
     const runPromise1 = runCli(['ui', '--demo', '--port', '0', '--no-open'], cap1.io);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitUntil(() => /Local Auditor UI running at http:\/\/127\.0\.0\.1:\d+/.test(cap1.getStdout()));
     const match1 = cap1.getStdout().match(/Local Auditor UI running at (http:\/\/127\.0\.0\.1:\d+)/);
     expect(match1).not.toBeNull();
     expect(openCalled).toBe(false);
@@ -263,9 +276,37 @@ describe('local-auditor CLI', () => {
       },
     });
     const runPromise2 = runCli(['ui', '--demo', '--port', '0'], cap2.io);
-    await new Promise((r) => setTimeout(r, 100));
+    await waitUntil(() => openedUrl.length > 0);
     expect(openedUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     ac2.abort();
     expect(await runPromise2).toBe(0);
+  });
+
+  it('returns exit code 1 with error on stderr when --pricing points to a missing or malformed file', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'local-auditor-cli-pricing-'));
+    try {
+      const missingPricing = path.join(tmpDir, 'does-not-exist.json');
+      const missingCap = createCaptureIO();
+      const missingExit = await runCli(
+        ['summary', '--scan-dir', tmpDir, '--no-cache', '--pricing', missingPricing],
+        missingCap.io,
+      );
+      expect(missingExit).toBe(1);
+      expect(missingCap.getStdout()).toBe('');
+      expect(missingCap.getStderr()).toContain('Error:');
+
+      const badPricing = path.join(tmpDir, 'bad-pricing.json');
+      await fs.writeFile(badPricing, '{ invalid json', 'utf8');
+      const badCap = createCaptureIO();
+      const badExit = await runCli(
+        ['summary', '--scan-dir', tmpDir, '--no-cache', '--pricing', badPricing],
+        badCap.io,
+      );
+      expect(badExit).toBe(1);
+      expect(badCap.getStdout()).toBe('');
+      expect(badCap.getStderr()).toContain('Error:');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

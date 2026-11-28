@@ -296,19 +296,20 @@ function parseLimitFlag(rawLimit: string | undefined): number | undefined {
 }
 
 async function openDefaultBrowser(url: string): Promise<void> {
-  if (process.platform === 'win32') {
-    const child = spawn('cmd', ['/c', 'start', '', url], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-    return;
-  }
-  const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  const child = spawn(cmd, [url], {
-    detached: true,
-    stdio: 'ignore',
+  const child =
+    process.platform === 'win32'
+      ? spawn('cmd', ['/c', 'start', '', url], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+      : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], {
+          detached: true,
+          stdio: 'ignore',
+        });
+
+  child.on('error', () => {
+    // Non-fatal: missing browser launcher (e.g., headless Linux) must not crash the UI server.
   });
   child.unref();
 }
@@ -508,15 +509,20 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
     allWarnings = deduplicateWarnings(allSessions.flatMap((s) => s.warnings));
     parserStatuses = buildDemoParserStatuses(allSessions);
   } else {
-    const scanResult = await scanLocalSessions({
-      agents: filters.agents,
-      scanDirs,
-      pricingPath,
-      noCache,
-    });
-    allSessions = scanResult.sessions;
-    allWarnings = scanResult.warnings;
-    parserStatuses = scanResult.parserStatuses;
+    try {
+      const scanResult = await scanLocalSessions({
+        agents: filters.agents,
+        scanDirs,
+        pricingPath,
+        noCache,
+      });
+      allSessions = scanResult.sessions;
+      allWarnings = scanResult.warnings;
+      parserStatuses = scanResult.parserStatuses;
+    } catch (err) {
+      io.stderr(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
   }
 
   if (command === 'parsers') {
@@ -528,11 +534,17 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
       ? parserStatuses.filter((p) => allowedAgents.has(p.id.toLowerCase()))
       : parserStatuses;
 
+    let parserReplacements: Array<[string, string]> = [];
+    if (values.redact && allSessions.length > 0) {
+      const redactedAll = redactAll(allSessions, []);
+      parserReplacements = buildProjectReplacements(allSessions, redactedAll.sessions);
+    }
+
     const finalParsers = values.redact
       ? filteredParsers.map((p) => ({
           ...p,
           defaultPaths: p.defaultPaths.map(redactSourcePath),
-          warnings: p.warnings.map((w) => redactStandaloneWarning(w)),
+          warnings: p.warnings.map((w) => redactStandaloneWarning(w, parserReplacements)),
         }))
       : filteredParsers;
 
