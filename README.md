@@ -1,8 +1,16 @@
 # Local Auditor (`local-auditor`)
 
+[![npm version](https://img.shields.io/npm/v/local-auditor.svg)](https://www.npmjs.com/package/local-auditor)
+[![CI](https://github.com/efelances/local-auditor/actions/workflows/ci.yml/badge.svg)](https://github.com/efelances/local-auditor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5.0-brightgreen.svg)](https://nodejs.org)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](./package.json)
+
 > **100% offline AI coding agent cost, token, and waste auditor** for **Claude Code**, **OpenAI Codex CLI**, **Cursor**, and **Aider**.
 
 Developers switch across multiple AI coding agents on the same repositories, and each agent logs transcripts, tool calls, and token usage in its own local format (JSONL files, SQLite databases, or markdown histories). **`local-auditor`** discovers those local logs on your machine, normalizes them into a unified schema, computes API-equivalent costs offline, detects expensive waste & loop patterns, and gives you both a scriptable CLI and a local-only (`127.0.0.1`) web dashboard.
+
+![Local Auditor Overview Dashboard](https://raw.githubusercontent.com/efelances/local-auditor/main/docs/assets/dashboard-overview.png)
 
 ---
 
@@ -116,6 +124,8 @@ local-auditor [command] [options]
 ## Embedded Web Dashboard (`local-auditor ui`)
 
 The web dashboard is prebuilt into `dist/web/` and served directly from the Node.js HTTP server on `http://127.0.0.1:4747`:
+
+![Local Auditor Waste & Loops Detection](https://raw.githubusercontent.com/efelances/local-auditor/main/docs/assets/dashboard-waste.png)
 
 - **Simple & Advanced View Modes:** Starts in a calm **Simple** view (Total Spend, Potential Savings, Top Project, Daily Spend, and Top Issues), with a one-click **Advanced** toggle in the header for full token splits (`in`/`out`/`cacheR`/`cacheW`), model breakdowns, exact/estimated accounting bars, and parser diagnostics.
 - **Overview:** KPI cards, exact vs. estimated accounting bar, interactive daily stacked SVG chart, and clickable breakdown tables by Agent, Project, and Model.
