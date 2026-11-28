@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/efelances/local-auditor.git"
+    "url": "git+https://github.com/efelances/local-auditor.git"
   },
   "homepage": "https://github.com/efelances/local-auditor#readme",
   "bugs": {
@@ -28,7 +28,7 @@
     "node": ">=22.5.0"
   },
   "bin": {
-    "local-auditor": "./dist/cli/index.js"
+    "local-auditor": "dist/cli/index.js"
   },
   "files": [
     "dist",
