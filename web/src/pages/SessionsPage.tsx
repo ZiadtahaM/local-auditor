@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { ViewMode } from '../App';
 import {
   fetchSessions,
   formatDateTime,
@@ -13,11 +14,13 @@ import {
 
 interface SessionsPageProps {
   filters: DashboardFilters;
+  viewMode: ViewMode;
   refreshKey: number;
   onInspectSession: (sessionId: string) => void;
 }
 
-export function SessionsPage({ filters, refreshKey, onInspectSession }: SessionsPageProps) {
+export function SessionsPage({ filters, viewMode, refreshKey, onInspectSession }: SessionsPageProps) {
+  const isSimple = viewMode === 'simple';
   const [sort, setSort] = useState<SessionSortField>('date');
   const [order, setOrder] = useState<SortOrder>('desc');
   const [search, setSearch] = useState('');
@@ -118,17 +121,19 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
                     Started{sortArrow('date')}
                   </button>
                 </th>
-                <th className="px-4 py-3 font-medium">Models</th>
-                <th className="px-4 py-3 text-right font-medium">Turns</th>
-                <th className="px-4 py-3 text-right font-medium">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('tokens')}
-                    className="font-medium hover:text-zinc-100"
-                  >
-                    Tokens{sortArrow('tokens')}
-                  </button>
-                </th>
+                {!isSimple && <th className="px-4 py-3 font-medium">Models</th>}
+                {!isSimple && <th className="px-4 py-3 text-right font-medium">Turns</th>}
+                {!isSimple && (
+                  <th className="px-4 py-3 text-right font-medium">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('tokens')}
+                      className="font-medium hover:text-zinc-100"
+                    >
+                      Tokens{sortArrow('tokens')}
+                    </button>
+                  </th>
+                )}
                 <th className="px-4 py-3 text-right font-medium">
                   <button
                     type="button"
@@ -138,14 +143,15 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
                     Cost{sortArrow('cost')}
                   </button>
                 </th>
-                <th className="px-4 py-3 text-center font-medium">Accuracy</th>
+                {!isSimple && <th className="px-4 py-3 text-center font-medium">Accuracy</th>}
                 <th className="px-4 py-3 text-right font-medium">
                   <button
                     type="button"
                     onClick={() => toggleSort('findings')}
                     className="font-medium hover:text-zinc-100"
                   >
-                    Findings{sortArrow('findings')}
+                    {isSimple ? 'Issues' : 'Findings'}
+                    {sortArrow('findings')}
                   </button>
                 </th>
               </tr>
@@ -153,14 +159,14 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
             <tbody className="divide-y divide-zinc-800/70">
               {loading && !data && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-zinc-500">
+                  <td colSpan={isSimple ? 5 : 9} className="px-4 py-8 text-center text-zinc-500">
                     Loading sessions…
                   </td>
                 </tr>
               )}
               {!loading && filteredRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-zinc-500">
+                  <td colSpan={isSimple ? 5 : 9} className="px-4 py-8 text-center text-zinc-500">
                     No sessions match the current filters.
                   </td>
                 </tr>
@@ -184,45 +190,53 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
                         <span className="font-medium text-zinc-100">{session.projectName}</span>
-                        {session.isSubagent && (
+                        {!isSimple && session.isSubagent && (
                           <span className="rounded border border-violet-500/30 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] text-violet-300 uppercase">
                             subagent
                           </span>
                         )}
                       </div>
-                      <div className="max-w-[210px] truncate font-mono text-[10px] text-zinc-500">
-                        {session.externalId}
-                      </div>
+                      {!isSimple && (
+                        <div className="max-w-[210px] truncate font-mono text-[10px] text-zinc-500">
+                          {session.externalId}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-[11px] whitespace-nowrap text-zinc-400 tabular-nums">
                       {formatDateTime(session.startedAt)}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {session.models.slice(0, 2).map((model) => (
-                          <span
-                            key={model}
-                            className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
-                          >
-                            {model}
-                          </span>
-                        ))}
-                        {session.models.length > 2 && (
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            +{session.models.length - 2}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-zinc-300 tabular-nums">
-                      {session.turnCount}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-zinc-300 tabular-nums">
-                      {formatTokens(session.totals.total)}
-                    </td>
+                    {!isSimple && (
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {session.models.slice(0, 2).map((model) => (
+                            <span
+                              key={model}
+                              className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                            >
+                              {model}
+                            </span>
+                          ))}
+                          {session.models.length > 2 && (
+                            <span className="font-mono text-[10px] text-zinc-500">
+                              +{session.models.length - 2}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                    {!isSimple && (
+                      <td className="px-4 py-3 text-right font-mono text-zinc-300 tabular-nums">
+                        {session.turnCount}
+                      </td>
+                    )}
+                    {!isSimple && (
+                      <td className="px-4 py-3 text-right font-mono text-zinc-300 tabular-nums">
+                        {formatTokens(session.totals.total)}
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right font-mono whitespace-nowrap tabular-nums">
                       <span className="font-medium text-zinc-100">{formatUsd(session.costUsd)}</span>
-                      {session.costSource !== 'pricing-table' && (
+                      {!isSimple && session.costSource !== 'pricing-table' && (
                         <span
                           className="ml-1.5 rounded bg-zinc-800 px-1 py-0.5 text-[9px] text-zinc-400"
                           title={`Cost source: ${session.costSource}`}
@@ -231,17 +245,19 @@ export function SessionsPage({ filters, refreshKey, onInspectSession }: Sessions
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-center whitespace-nowrap">
-                      <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                          session.accuracy === 'exact'
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                        }`}
-                      >
-                        {session.accuracy}
-                      </span>
-                    </td>
+                    {!isSimple && (
+                      <td className="px-4 py-3 text-center whitespace-nowrap">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                            session.accuracy === 'exact'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                              : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                          }`}
+                        >
+                          {session.accuracy}
+                        </span>
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {session.findingsCount > 0 ? (
                         <span className="inline-flex items-center gap-1.5 rounded border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] text-amber-300 tabular-nums">

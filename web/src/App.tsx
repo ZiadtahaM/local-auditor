@@ -7,10 +7,30 @@ import { OverviewPage } from './pages/OverviewPage';
 import { SessionInspectorPage } from './pages/SessionInspectorPage';
 import { SessionsPage } from './pages/SessionsPage';
 
+export type ViewMode = 'simple' | 'advanced';
+
+const VIEW_MODE_STORAGE_KEY = 'local-auditor:viewMode';
+
 interface RouteState {
   route: ActiveRoute;
   sessionId: string | null;
   highlightTurn?: number;
+}
+
+function getInitialViewMode(): ViewMode {
+  const param = new URLSearchParams(window.location.search).get('view')?.trim().toLowerCase();
+  if (param === 'advanced' || param === 'simple') {
+    return param;
+  }
+  try {
+    const stored = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (stored === 'advanced' || stored === 'simple') {
+      return stored;
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+  return 'simple';
 }
 
 function parseLocation(): RouteState {
@@ -60,12 +80,22 @@ function routeToPath(state: RouteState, redact: boolean): string {
 export function App() {
   const [routeState, setRouteState] = useState<RouteState>(() => parseLocation());
   const [returnRoute, setReturnRoute] = useState<'overview' | 'findings' | 'sessions'>('sessions');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => getInitialViewMode());
   const [filters, setFilters] = useState<DashboardFilters>(() => ({
     range: 'all',
     agents: [],
     project: '',
     redact: getInitialRedact(),
   }));
+
+  const handleChangeViewMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
   const [knownProjects, setKnownProjects] = useState<string[]>([]);
@@ -224,6 +254,8 @@ export function App() {
       <FilterBar
         route={routeState.route}
         onNavigate={handleTabNavigate}
+        viewMode={viewMode}
+        onChangeViewMode={handleChangeViewMode}
         filters={filters}
         onChangeFilters={handleChangeFilters}
         projects={knownProjects}
@@ -248,6 +280,8 @@ export function App() {
             overview={overview}
             loading={overviewLoading}
             error={overviewError}
+            viewMode={viewMode}
+            onSwitchToAdvanced={() => handleChangeViewMode('advanced')}
             onInspectSession={handleInspectSession}
             onNavigateFindings={() => handleTabNavigate('findings')}
             onFilterByAgent={(agent) =>
@@ -268,6 +302,7 @@ export function App() {
         {routeState.route === 'findings' && (
           <FindingsPage
             filters={filters}
+            viewMode={viewMode}
             refreshKey={refreshKey}
             onInspectSession={handleInspectSession}
           />
@@ -276,6 +311,7 @@ export function App() {
         {routeState.route === 'sessions' && (
           <SessionsPage
             filters={filters}
+            viewMode={viewMode}
             refreshKey={refreshKey}
             onInspectSession={(id) => handleInspectSession(id)}
           />
@@ -286,6 +322,7 @@ export function App() {
             sessionId={routeState.sessionId}
             highlightTurn={routeState.highlightTurn}
             redact={filters.redact}
+            viewMode={viewMode}
             refreshKey={refreshKey}
             onBack={() => handleTabNavigate(returnRoute)}
           />

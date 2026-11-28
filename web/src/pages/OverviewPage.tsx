@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { OverviewMetrics } from '../../../src/core/types.js';
+import type { ViewMode } from '../App';
 import {
   formatTokens,
   formatUsd,
@@ -14,6 +15,8 @@ interface OverviewPageProps {
   overview: OverviewMetrics | null;
   loading: boolean;
   error: string | null;
+  viewMode: ViewMode;
+  onSwitchToAdvanced: () => void;
   onInspectSession: (sessionId: string, turnIndex?: number) => void;
   onNavigateFindings: () => void;
   onFilterByAgent: (agent: string) => void;
@@ -24,6 +27,8 @@ export function OverviewPage({
   overview,
   loading,
   error,
+  viewMode,
+  onSwitchToAdvanced,
   onInspectSession,
   onNavigateFindings,
   onFilterByAgent,
@@ -59,10 +64,188 @@ export function OverviewPage({
   const maxAgentCost = Math.max(0.0001, ...overview.byAgent.map((a) => a.costUsd));
   const maxProjectCost = Math.max(0.0001, ...overview.byProject.map((p) => p.costUsd));
   const maxModelCost = Math.max(0.0001, ...overview.byModel.map((m) => m.costUsd));
+  const topProject =
+    overview.byProject.length > 0
+      ? { name: overview.byProject[0]!.projectName, costUsd: overview.byProject[0]!.costUsd }
+      : null;
+
+  if (viewMode === 'simple') {
+    return (
+      <div className="space-y-6">
+        <KpiCards
+          totals={overview.totals}
+          accuracy={overview.accuracyBreakdown}
+          viewMode="simple"
+          topProject={topProject}
+          onNavigateFindings={onNavigateFindings}
+        />
+
+        <DailyChart data={overview.dailyTrend} simple />
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Simple Spend by Project */}
+          <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-zinc-100">Spend by Project</h2>
+              <span className="text-[11px] text-zinc-500">Click to filter</span>
+            </div>
+            {overview.byProject.length === 0 ? (
+              <p className="py-6 text-center text-xs text-zinc-500">No project data.</p>
+            ) : (
+              <div className="space-y-3">
+                {overview.byProject.map((row) => {
+                  const pct = (row.costUsd / maxProjectCost) * 100;
+                  return (
+                    <button
+                      key={row.projectPath}
+                      type="button"
+                      onClick={() => onFilterByProject(row.projectName)}
+                      className="block w-full rounded-lg p-1.5 text-left transition hover:bg-zinc-800/40"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-zinc-100">{row.projectName}</span>
+                        <span className="font-mono font-medium text-zinc-200 tabular-nums">
+                          {formatUsd(row.costUsd)}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div className="h-full rounded-full bg-sky-400/85" style={{ width: `${pct}%` }} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Simple Top Issues */}
+          <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-zinc-100">Top Issues</h2>
+              <button
+                type="button"
+                onClick={onNavigateFindings}
+                className="text-xs font-medium text-amber-300 hover:text-amber-200"
+              >
+                View all ({overview.totals.findingsCount}) →
+              </button>
+            </div>
+            {overview.topFindings.length === 0 ? (
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-6 text-center text-xs text-emerald-300">
+                No waste or loop issues found.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {overview.topFindings.slice(0, 3).map((finding) => {
+                  const agentMeta = getAgentMeta(finding.agent);
+                  const dotClass =
+                    finding.severity === 'critical'
+                      ? 'bg-rose-400'
+                      : finding.severity === 'warn'
+                        ? 'bg-amber-400'
+                        : 'bg-sky-400';
+                  return (
+                    <div
+                      key={finding.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 px-3.5 py-3 transition hover:border-zinc-700"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+                          <p className="truncate text-xs font-medium text-zinc-100">
+                            {finding.title}
+                          </p>
+                        </div>
+                        <p className="mt-1 pl-4 text-[11px] text-zinc-500">
+                          {agentMeta.label} · {finding.projectName}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        <span className="font-mono text-xs font-semibold text-amber-300 tabular-nums">
+                          {formatUsd(finding.estimatedWastedUsd)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onInspectSession(finding.sessionId, finding.turnIndices[0])}
+                          className="rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:border-amber-500/40 hover:text-amber-200"
+                        >
+                          Inspect →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Simple Spend by Agent */}
+        <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-zinc-100">Spend by Tool</h2>
+            <span className="text-[11px] text-zinc-500">Click to filter</span>
+          </div>
+          {overview.byAgent.length === 0 ? (
+            <p className="py-4 text-center text-xs text-zinc-500">No tool data.</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {overview.byAgent.map((row) => {
+                const meta = getAgentMeta(row.agent);
+                const pct = (row.costUsd / maxAgentCost) * 100;
+                return (
+                  <button
+                    key={row.agent}
+                    type="button"
+                    onClick={() => onFilterByAgent(row.agent)}
+                    className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 p-3 text-left transition hover:border-zinc-700"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-zinc-200">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        {meta.label}
+                      </span>
+                      <span className="font-mono font-semibold text-zinc-100 tabular-nums">
+                        {formatUsd(row.costUsd)}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${pct}%`, backgroundColor: meta.color }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/70 bg-zinc-900/40 px-4 py-3 text-xs text-zinc-400">
+          <span>Want token splits, model breakdown &amp; parser diagnostics?</span>
+          <button
+            type="button"
+            onClick={onSwitchToAdvanced}
+            className="font-medium text-amber-300 hover:text-amber-200"
+          >
+            Switch to Advanced view →
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
-      <KpiCards totals={overview.totals} accuracy={overview.accuracyBreakdown} />
+      <KpiCards
+        totals={overview.totals}
+        accuracy={overview.accuracyBreakdown}
+        viewMode="advanced"
+      />
 
       {/* Honest Metrics Accuracy Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/50 px-4 py-2.5 text-xs text-zinc-400">

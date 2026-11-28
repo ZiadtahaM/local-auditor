@@ -4,13 +4,15 @@ import { formatTokens, formatUsd, getAgentMeta, KNOWN_AGENTS } from '../api';
 
 interface DailyChartProps {
   data: DailyTrendPoint[];
+  simple?: boolean;
 }
 
 type MetricMode = 'cost' | 'tokens';
 
-export function DailyChart({ data }: DailyChartProps) {
-  const [mode, setMode] = useState<MetricMode>('cost');
+export function DailyChart({ data, simple = false }: DailyChartProps) {
+  const [selectedMode, setSelectedMode] = useState<MetricMode>('cost');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const mode: MetricMode = simple ? 'cost' : selectedMode;
 
   const agentsPresent = useMemo(() => {
     const found = new Set<string>();
@@ -69,8 +71,14 @@ export function DailyChart({ data }: DailyChartProps) {
     <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">Daily Spend &amp; Token Trend</h2>
-          <p className="text-xs text-zinc-500">Stacked by coding agent across {data.length} day{data.length === 1 ? '' : 's'}</p>
+          <h2 className="text-sm font-semibold text-zinc-100">
+            {simple ? 'Daily Spend' : 'Daily Spend & Token Trend'}
+          </h2>
+          {!simple && (
+            <p className="text-xs text-zinc-500">
+              Stacked by coding agent across {data.length} day{data.length === 1 ? '' : 's'}
+            </p>
+          )}
         </div>
 
         <div className="flex items-center gap-4">
@@ -89,28 +97,30 @@ export function DailyChart({ data }: DailyChartProps) {
             })}
           </div>
 
-          <div className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
-            <button
-              type="button"
-              onClick={() => setMode('cost')}
-              className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
-                mode === 'cost' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Cost ($)
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('tokens')}
-              className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
-                mode === 'tokens'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Tokens
-            </button>
-          </div>
+          {!simple && (
+            <div className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedMode('cost')}
+                className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                  mode === 'cost' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Cost ($)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedMode('tokens')}
+                className={`rounded px-2.5 py-1 text-[11px] font-medium transition ${
+                  mode === 'tokens'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Tokens
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,13 +1,68 @@
 import type { AccuracyBreakdown, OverviewTotals } from '../../../src/core/types.js';
+import type { ViewMode } from '../App';
 import { formatTokens, formatTokensExact, formatUsd } from '../api';
 
 interface KpiCardsProps {
   totals: OverviewTotals;
   accuracy: AccuracyBreakdown;
+  viewMode: ViewMode;
+  topProject?: { name: string; costUsd: number } | null;
+  onNavigateFindings?: () => void;
 }
 
-export function KpiCards({ totals, accuracy }: KpiCardsProps) {
+export function KpiCards({
+  totals,
+  accuracy,
+  viewMode,
+  topProject,
+  onNavigateFindings,
+}: KpiCardsProps) {
   const wastePct = totals.costUsd > 0 ? (totals.wastedUsd / totals.costUsd) * 100 : 0;
+
+  if (viewMode === 'simple') {
+    return (
+      <section aria-label="Key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-5 shadow-sm">
+          <div className="text-xs font-medium text-zinc-400">Total Spend</div>
+          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight text-zinc-100 tabular-nums">
+            {formatUsd(totals.costUsd)}
+          </div>
+          <div className="mt-2 text-xs text-zinc-500 tabular-nums">
+            {totals.sessions.toLocaleString('en-US')} session{totals.sessions === 1 ? '' : 's'} ·{' '}
+            {formatTokens(totals.tokens.total)} tokens
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onNavigateFindings}
+          className="rounded-xl border border-amber-500/25 bg-zinc-900/70 p-5 text-left shadow-sm transition hover:border-amber-500/45"
+        >
+          <div className="text-xs font-medium text-amber-200/90">Potential Savings</div>
+          <div className="mt-2 font-mono text-3xl font-semibold tracking-tight text-amber-300 tabular-nums">
+            {formatUsd(totals.wastedUsd)}
+          </div>
+          <div className="mt-2 text-xs text-zinc-400 tabular-nums">
+            {totals.findingsCount} issue{totals.findingsCount === 1 ? '' : 's'} · {wastePct.toFixed(0)}% of spend
+          </div>
+        </button>
+
+        <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/70 p-5 shadow-sm">
+          <div className="text-xs font-medium text-zinc-400">Top Project</div>
+          <div
+            className="mt-2 truncate text-2xl font-semibold tracking-tight text-zinc-100"
+            title={topProject?.name ?? undefined}
+          >
+            {topProject ? topProject.name : '—'}
+          </div>
+          <div className="mt-2 text-xs text-zinc-500 tabular-nums">
+            {topProject ? `${formatUsd(topProject.costUsd)} spent` : 'No project activity'}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   const tokenAccuracyLabel =
     totals.tokens.accuracy === 'exact'
       ? 'exact'
