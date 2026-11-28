@@ -6,8 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditSessions } from '../auditor/engine.js';
 import { aggregateOverview, filterSessions } from '../core/aggregator.js';
-import { createDemoSessions } from '../core/demo.js';
-import { redactAll, redactSourcePath } from '../core/redact.js';
+import { createDemoSessions, DEMO_REFERENCE_DATE } from '../core/demo.js';
+import { redactAll, redactSourcePath, redactStandaloneWarnings } from '../core/redact.js';
 import type {
   AuditFinding,
   FilterOptions,
@@ -24,6 +24,7 @@ export interface ServerOptions {
   scanDirs?: string[];
   pricingPath?: string;
   noCache?: boolean;
+  redact?: boolean;
   staticDir?: string;
 }
 
@@ -194,22 +195,6 @@ function deduplicateWarnings(warnings: ParseWarning[]): ParseWarning[] {
   return unique;
 }
 
-function scrubHomePrefixes(text: string): string {
-  return text
-    .replace(/[A-Za-z]:\\Users\\[^\\/\s'"`,;)]+/gi, '~')
-    .replace(/[A-Za-z]:\/Users\/[^/\s'"`,;)]+/gi, '~')
-    .replace(/\/Users\/[^/\s'"`,;)]+/g, '~')
-    .replace(/\/home\/[^/\s'"`,;)]+/g, '~');
-}
-
-function redactStandaloneWarning(warning: ParseWarning): ParseWarning {
-  return {
-    ...warning,
-    sourceFile: warning.sourceFile !== undefined ? redactSourcePath(warning.sourceFile) : undefined,
-    message: scrubHomePrefixes(warning.message),
-  };
-}
-
 function buildDemoParserStatuses(sessions: Session[]): ParserStatus[] {
   const parsers = getBuiltInParsers();
   return parsers.map((parser) => {
@@ -243,7 +228,7 @@ function isTruthyParam(value: string | null): boolean {
   return lower === '1' || lower === 'true';
 }
 
-function parseQuery(params: URLSearchParams): ParsedQuery {
+function parseQuery(params: URLSearchParams, forceRedact: boolean): ParsedQuery {
   const agents = parseCsvParam(params, 'agent');
   const project = params.get('project')?.trim() || undefined;
   const since = params.get('since')?.trim() || undefined;
@@ -256,7 +241,7 @@ function parseQuery(params: URLSearchParams): ParsedQuery {
       ...(since ? { since } : {}),
       ...(until ? { until } : {}),
     },
-    redact: isTruthyParam(params.get('redact')),
+    redact: forceRedact || isTruthyParam(params.get('redact')),
   };
 }
 
@@ -369,6 +354,7 @@ function sortSessionSummaries(
  */
 export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
   const isDemo = Boolean(opts.isDemo);
+  const forceRedact = Boolean(opts.redact);
   const configuredPort = opts.port ?? 4747;
   const staticRoot = path.resolve(opts.staticDir ?? resolveDefaultStaticDir());
 
@@ -430,7 +416,11 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
   }
 
   function applyFiltersAndRedact(current: AuditSnapshot, query: ParsedQuery) {
-    const filteredSessions = filterSessions(current.sessions, query.filters);
+    const filteredSessions = filterSessions(
+      current.sessions,
+      query.filters,
+      isDemo ? DEMO_REFERENCE_DATE : undefined,
+    );
     const sessionIds = new Set(filteredSessions.map((s) => s.id));
     const matchingFindings = current.findings.filter((f) => sessionIds.has(f.sessionId));
 
@@ -458,7 +448,7 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
     }
 
     const redacted = redactAll(filteredSessions, matchingFindings);
-    const redactedWarnings = warnings.map(redactStandaloneWarning);
+    const redactedWarnings = redactStandaloneWarnings(warnings, filteredSessions, redacted.sessions);
     return {
       sessions: redacted.sessions,
       findings: redacted.findings,
@@ -495,7 +485,7 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
     }
 
     const current = await ensureSnapshot();
-    const query = parseQuery(searchParams);
+    const query = parseQuery(searchParams, forceRedact);
 
     if (pathname === '/api/parsers') {
       const allowedAgents =
@@ -510,7 +500,7 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
         ? filteredParsers.map((p) => ({
             ...p,
             defaultPaths: p.defaultPaths.map(redactSourcePath),
-            warnings: p.warnings.map(redactStandaloneWarning),
+            warnings: redactStandaloneWarnings(p.warnings, current.sessions),
           }))
         : filteredParsers;
 
@@ -528,6 +518,9 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
 
     if (pathname === '/api/overview') {
       const overview = aggregateOverview(data.sessions, data.findings, data.warnings, isDemo);
+      if (forceRedact) {
+        overview.isRedacted = true;
+      }
       sendJson(res, 200, overview);
       return;
     }

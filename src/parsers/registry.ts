@@ -64,7 +64,9 @@ export async function scanLocalSessions(opts?: ScanOptions): Promise<{
     getConfigDir(platform, env, homeDir),
   );
 
-  const cache = opts?.noCache ? null : new SessionCache(getCacheDir(platform, env, homeDir));
+  const cache = opts?.noCache
+    ? null
+    : new SessionCache(getCacheDir(platform, env, homeDir), '2');
   if (cache) {
     await cache.load();
   }
@@ -104,9 +106,12 @@ export async function scanLocalSessions(opts?: ScanOptions): Promise<{
     let parserSessionsCount = 0;
 
     for (const source of sources) {
-      const cached = cache ? cache.get(parser.id, source) : null;
+      const cached = cache ? cache.getEntry(parser.id, source) : null;
       if (cached) {
-        for (const cachedSession of cached) {
+        for (const w of cached.warnings) {
+          addWarning(w);
+        }
+        for (const cachedSession of cached.sessions) {
           const priced = applyPricingToSession(cachedSession, catalog);
           sessions.push(priced);
           parserSessionsCount += 1;
@@ -120,7 +125,7 @@ export async function scanLocalSessions(opts?: ScanOptions): Promise<{
       try {
         const result = await parser.parse(source, parseCtx);
         if (cache) {
-          cache.set(parser.id, source, result.sessions);
+          cache.set(parser.id, source, result.sessions, result.warnings);
         }
         for (const w of result.warnings) {
           addWarning(w);
@@ -155,7 +160,16 @@ export async function scanLocalSessions(opts?: ScanOptions): Promise<{
   }
 
   if (cache) {
-    await cache.save();
+    try {
+      await cache.save();
+    } catch (err) {
+      allWarnings.push({
+        parserId: 'cache',
+        code: 'io-error',
+        message: `Failed to save session cache: ${err instanceof Error ? err.message : String(err)}`,
+        sourceFile: normalizePath(cache.filePath),
+      });
+    }
   }
 
   sessions.sort((a, b) => {

@@ -180,7 +180,9 @@ function parseTokenFooterLine(line: string): ParsedTokenFooter | undefined {
       reportedCostUsd = parsed;
     }
   } else {
-    const costSection = clean.match(/Cost:\s*\$\s*(\d[\d,]*(?:\.\d+)?)(?!\s*session\b)/i);
+    const costSection = clean.match(
+      /Cost:\s*\$\s*(\d[\d,]*(?:\.\d+)?)(?![\d.,])(?!\s*session\b)/i,
+    );
     if (costSection) {
       const parsed = Number(costSection[1]!.replace(/,/g, ''));
       if (Number.isFinite(parsed) && parsed >= 0) {
@@ -706,7 +708,8 @@ async function parseChatHistoryMarkdown(
       continue;
     }
 
-    const externalId = `${normSourcePath}#${sIdx}`;
+    const sourceHash = sha256Id(normSourcePath).slice(0, 12);
+    const externalId = `aider-${sourceHash}#${sIdx}`;
     const sessionStartMs = Date.parse(block.startedAt);
     const turns: Turn[] = [];
     let runningModel = activeModel ?? 'unknown';
@@ -928,8 +931,9 @@ async function parseAnalyticsJsonl(
   const fallbackIso = new Date(source.mtimeMs).toISOString();
   const baseWarnings = [...warnings];
 
+  const sourceHash = sha256Id(normSourcePath).slice(0, 12);
   for (const [sessionKey, seeds] of seedsBySession.entries()) {
-    const externalId = `${normSourcePath}#${sessionKey}`;
+    const externalId = `aider-${sourceHash}#${sessionKey}`;
     const firstTs = seeds.find((s) => s.timestamp)?.timestamp ?? fallbackIso;
     const baseMs = Date.parse(firstTs);
 

@@ -4,9 +4,8 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import { auditSessions } from '../auditor/engine.js';
 import { aggregateOverview, filterSessions } from '../core/aggregator.js';
-import { createDemoSessions } from '../core/demo.js';
-import { normalizePath } from '../core/paths.js';
-import { redactAll, redactSourcePath } from '../core/redact.js';
+import { createDemoSessions, DEMO_REFERENCE_DATE } from '../core/demo.js';
+import { redactAll, redactSourcePath, redactStandaloneWarnings } from '../core/redact.js';
 import type {
   AgentId,
   AuditFinding,
@@ -106,62 +105,6 @@ function deduplicateWarnings(warnings: ParseWarning[]): ParseWarning[] {
     }
   }
   return unique;
-}
-
-function scrubHomePrefixes(text: string): string {
-  return text
-    .replace(/[A-Za-z]:\\Users\\[^\\/\s'"`,;)]+/gi, '~')
-    .replace(/[A-Za-z]:\/Users\/[^/\s'"`,;)]+/gi, '~')
-    .replace(/\/Users\/[^/\s'"`,;)]+/g, '~')
-    .replace(/\/home\/[^/\s'"`,;)]+/g, '~');
-}
-
-function buildProjectReplacements(
-  rawSessions: Session[],
-  redactedSessions: Session[],
-): Array<[string, string]> {
-  const pairs: Array<[string, string]> = [];
-  for (let i = 0; i < rawSessions.length; i += 1) {
-    const raw = rawSessions[i];
-    const redacted = redactedSessions[i];
-    if (!raw || !redacted) {
-      continue;
-    }
-    if (raw.projectPath && raw.projectPath !== 'unknown') {
-      pairs.push([raw.projectPath, redacted.projectPath]);
-      pairs.push([normalizePath(raw.projectPath), redacted.projectPath]);
-      pairs.push([redactSourcePath(raw.projectPath), redacted.projectPath]);
-    }
-    if (raw.projectName && raw.projectName !== 'unknown' && raw.projectName.length >= 2) {
-      pairs.push([raw.projectName, redacted.projectName]);
-    }
-  }
-  return pairs.filter(([from]) => from.length > 0).sort((a, b) => b[0].length - a[0].length);
-}
-
-function applyStringReplacements(text: string, replacements: Array<[string, string]>): string {
-  let result = text;
-  for (const [from, to] of replacements) {
-    if (result.includes(from)) {
-      result = result.split(from).join(to);
-    }
-  }
-  return scrubHomePrefixes(result);
-}
-
-function redactStandaloneWarning(
-  warning: ParseWarning,
-  replacements: Array<[string, string]> = [],
-): ParseWarning {
-  const redactedSource =
-    warning.sourceFile !== undefined
-      ? applyStringReplacements(redactSourcePath(warning.sourceFile), replacements)
-      : undefined;
-  return {
-    ...warning,
-    sourceFile: redactedSource,
-    message: applyStringReplacements(warning.message, replacements),
-  };
 }
 
 function buildDemoParserStatuses(sessions: Session[]): ParserStatus[] {
@@ -452,7 +395,7 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
     };
 
     // Validate --since / --until upfront regardless of command or dataset emptiness.
-    filterSessions([], filters);
+    filterSessions([], filters, values.demo ? DEMO_REFERENCE_DATE : undefined);
   } catch (err) {
     io.stderr(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
     return 1;
@@ -470,18 +413,20 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
       scanDirs,
       pricingPath,
       noCache,
+      redact: values.redact,
     });
 
     try {
       const { url } = await server.start();
-      io.stdout(`Local Auditor UI running at ${url}\n`);
+      const launchUrl = values.redact ? `${url}/?redact=1` : url;
+      io.stdout(`Local Auditor UI running at ${launchUrl}\n`);
 
       if (!values['no-open']) {
         try {
           if (io.openBrowser) {
-            await io.openBrowser(url);
+            await io.openBrowser(launchUrl);
           } else {
-            await openDefaultBrowser(url);
+            await openDefaultBrowser(launchUrl);
           }
         } catch (err) {
           io.stderr(
@@ -534,17 +479,11 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
       ? parserStatuses.filter((p) => allowedAgents.has(p.id.toLowerCase()))
       : parserStatuses;
 
-    let parserReplacements: Array<[string, string]> = [];
-    if (values.redact && allSessions.length > 0) {
-      const redactedAll = redactAll(allSessions, []);
-      parserReplacements = buildProjectReplacements(allSessions, redactedAll.sessions);
-    }
-
     const finalParsers = values.redact
       ? filteredParsers.map((p) => ({
           ...p,
           defaultPaths: p.defaultPaths.map(redactSourcePath),
-          warnings: p.warnings.map((w) => redactStandaloneWarning(w, parserReplacements)),
+          warnings: redactStandaloneWarnings(p.warnings, allSessions),
         }))
       : filteredParsers;
 
@@ -558,7 +497,11 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
 
   let filteredSessions: Session[];
   try {
-    filteredSessions = filterSessions(allSessions, filters);
+    filteredSessions = filterSessions(
+      allSessions,
+      filters,
+      isDemo ? DEMO_REFERENCE_DATE : undefined,
+    );
   } catch (err) {
     io.stderr(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
     return 1;
@@ -573,10 +516,9 @@ export async function runCli(argv: string[], io: CliIO = DEFAULT_IO): Promise<nu
 
   if (values.redact) {
     const redacted = redactAll(filteredSessions, rawFindings);
-    const replacements = buildProjectReplacements(filteredSessions, redacted.sessions);
     sessions = redacted.sessions;
     findings = redacted.findings;
-    warnings = rawWarnings.map((w) => redactStandaloneWarning(w, replacements));
+    warnings = redactStandaloneWarnings(rawWarnings, filteredSessions, redacted.sessions);
   }
 
   if (command === 'summary') {

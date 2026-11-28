@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getCacheDir, normalizePath } from './paths.js';
-import type { AgentId, Session } from './types.js';
+import type { AgentId, ParseWarning, Session } from './types.js';
 
 export interface CacheSource {
   path: string;
@@ -9,10 +9,16 @@ export interface CacheSource {
   size: number;
 }
 
+export interface CacheHit {
+  sessions: Session[];
+  warnings: ParseWarning[];
+}
+
 interface CacheEntry {
   mtimeMs: number;
   size: number;
   sessions: Session[];
+  warnings?: ParseWarning[];
 }
 
 interface CacheFilePayload {
@@ -42,7 +48,7 @@ export class SessionCache {
     this.parserVersion = parserVersion;
   }
 
-  private get filePath(): string {
+  get filePath(): string {
     return path.join(this.cacheDir, CACHE_FILENAME);
   }
 
@@ -80,6 +86,9 @@ export class SessionCache {
             mtimeMs: entry.mtimeMs,
             size: entry.size,
             sessions: entry.sessions as Session[],
+            ...(Array.isArray(entry.warnings)
+              ? { warnings: entry.warnings as ParseWarning[] }
+              : {}),
           });
         }
       }
@@ -89,7 +98,7 @@ export class SessionCache {
     }
   }
 
-  get(parserId: AgentId, source: CacheSource): Session[] | null {
+  getEntry(parserId: AgentId, source: CacheSource): CacheHit | null {
     const key = this.makeKey(parserId, source.path);
     const entry = this.entries.get(key);
     if (!entry) {
@@ -100,15 +109,34 @@ export class SessionCache {
       return null;
     }
 
-    return structuredClone(entry.sessions);
+    // Legacy 0-session entries written without `warnings` must be re-parsed so warnings are never lost.
+    if (entry.warnings === undefined && entry.sessions.length === 0) {
+      return null;
+    }
+
+    return {
+      sessions: structuredClone(entry.sessions),
+      warnings: structuredClone(entry.warnings ?? []),
+    };
   }
 
-  set(parserId: AgentId, source: CacheSource, sessions: Session[]): void {
+  get(parserId: AgentId, source: CacheSource): Session[] | null {
+    const hit = this.getEntry(parserId, source);
+    return hit ? hit.sessions : null;
+  }
+
+  set(
+    parserId: AgentId,
+    source: CacheSource,
+    sessions: Session[],
+    warnings: ParseWarning[] = [],
+  ): void {
     const key = this.makeKey(parserId, source.path);
     this.entries.set(key, {
       mtimeMs: source.mtimeMs,
       size: source.size,
       sessions: structuredClone(sessions),
+      warnings: structuredClone(warnings),
     });
     this.dirty = true;
   }

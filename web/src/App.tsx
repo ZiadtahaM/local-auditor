@@ -34,25 +34,38 @@ function parseLocation(): RouteState {
   return { route: 'overview', sessionId: null };
 }
 
-function routeToPath(state: RouteState): string {
-  if (state.route === 'inspector' && state.sessionId) {
-    const base = `/sessions/${encodeURIComponent(state.sessionId)}`;
-    return state.highlightTurn !== undefined ? `${base}?turn=${state.highlightTurn}` : base;
+function getInitialRedact(): boolean {
+  const raw = new URLSearchParams(window.location.search).get('redact')?.trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
+function routeToPath(state: RouteState, redact: boolean): string {
+  const params = new URLSearchParams();
+  if (state.route === 'inspector' && state.sessionId && state.highlightTurn !== undefined) {
+    params.set('turn', String(state.highlightTurn));
   }
-  if (state.route === 'sessions') return '/sessions';
-  if (state.route === 'findings') return '/findings';
-  return '/';
+  if (redact) {
+    params.set('redact', '1');
+  }
+  const qs = params.toString();
+  const suffix = qs ? `?${qs}` : '';
+  if (state.route === 'inspector' && state.sessionId) {
+    return `/sessions/${encodeURIComponent(state.sessionId)}${suffix}`;
+  }
+  if (state.route === 'sessions') return `/sessions${suffix}`;
+  if (state.route === 'findings') return `/findings${suffix}`;
+  return `/${suffix}`;
 }
 
 export function App() {
   const [routeState, setRouteState] = useState<RouteState>(() => parseLocation());
   const [returnRoute, setReturnRoute] = useState<'overview' | 'findings' | 'sessions'>('sessions');
-  const [filters, setFilters] = useState<DashboardFilters>({
+  const [filters, setFilters] = useState<DashboardFilters>(() => ({
     range: 'all',
     agents: [],
     project: '',
-    redact: false,
-  });
+    redact: getInitialRedact(),
+  }));
 
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
   const [knownProjects, setKnownProjects] = useState<string[]>([]);
@@ -80,13 +93,16 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigate = useCallback((next: RouteState) => {
-    setRouteState(next);
-    const targetUrl = routeToPath(next);
-    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
-      window.history.pushState(null, '', targetUrl);
-    }
-  }, []);
+  const navigate = useCallback(
+    (next: RouteState) => {
+      setRouteState(next);
+      const targetUrl = routeToPath(next, filters.redact);
+      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+        window.history.pushState(null, '', targetUrl);
+      }
+    },
+    [filters.redact],
+  );
 
   const handleTabNavigate = useCallback(
     (tab: ActiveRoute) => {
@@ -130,6 +146,11 @@ export function App() {
         if (cancelled) return;
         setOverview(res);
         setOverviewLoading(false);
+        if (res.isRedacted && !filters.redact) {
+          setKnownProjects([]);
+          setFilters((prev) => ({ ...prev, redact: true, project: '' }));
+          return;
+        }
         const names = Array.from(
           new Set(res.byProject.map((p) => p.projectName).filter(Boolean)),
         ).sort();
@@ -180,15 +201,22 @@ export function App() {
 
   const handleChangeFilters = useCallback(
     (next: DashboardFilters) => {
+      const effectiveRedact = overview?.isRedacted ? true : next.redact;
+      const adjustedNext =
+        effectiveRedact !== next.redact ? { ...next, redact: effectiveRedact } : next;
       // Reset project list and selected project when Privacy Mode toggles so unredacted names never linger
-      if (next.redact !== filters.redact) {
+      if (adjustedNext.redact !== filters.redact) {
         setKnownProjects([]);
-        setFilters({ ...next, project: '' });
+        setFilters({ ...adjustedNext, project: '' });
+        const syncedUrl = routeToPath(routeState, adjustedNext.redact);
+        if (`${window.location.pathname}${window.location.search}` !== syncedUrl) {
+          window.history.replaceState(null, '', syncedUrl);
+        }
       } else {
-        setFilters(next);
+        setFilters(adjustedNext);
       }
     },
-    [filters.redact],
+    [filters.redact, overview?.isRedacted, routeState],
   );
 
   return (
@@ -200,6 +228,7 @@ export function App() {
         onChangeFilters={handleChangeFilters}
         projects={knownProjects}
         isDemo={overview?.isDemo ?? false}
+        redactLocked={Boolean(overview?.isRedacted)}
         rescanning={rescanning}
         onRescan={handleRescan}
         sessionsCount={overview?.totals.sessions}

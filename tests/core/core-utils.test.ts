@@ -1,12 +1,21 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, it, expect } from 'vitest';
 import { SessionCache } from '../../src/core/cache.js';
-import { redactSession, redactFinding, redactAll } from '../../src/core/redact.js';
+import {
+  redactAll,
+  redactFinding,
+  redactSession,
+  redactSourcePath,
+  redactStandaloneWarnings,
+} from '../../src/core/redact.js';
+import { auditSessions } from '../../src/auditor/engine.js';
 import { filterSessions, aggregateOverview } from '../../src/core/aggregator.js';
 import { createDemoSessions } from '../../src/core/demo.js';
 import type { AuditFinding, ParseWarning, Session } from '../../src/core/types.js';
+import { scanLocalSessions } from '../../src/parsers/registry.js';
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
@@ -239,6 +248,513 @@ describe('core utilities', () => {
       const rs = redactSession(s1, standaloneMap);
       const rf = redactFinding(finding, standaloneMap);
       expect(rf.projectName).toBe(rs.projectName);
+    });
+
+    it('masks non-home paths, shell commands with /, encoded .claude/projects dirs, identifiers, and ParseWarnings across all 4 agents', () => {
+      const aiderSession = makeSession({
+        id: 'sess-aider-win',
+        externalId: 'D:\\work\\secret-repo\\.aider.chat.history.md#0',
+        parentExternalId: 'D:\\work\\secret-repo\\.aider.chat.history.md#parent',
+        agent: 'aider',
+        projectPath: 'd:/work/secret-repo',
+        projectName: 'secret-repo',
+        turns: [
+          {
+            id: 'D:\\work\\secret-repo\\.aider.chat.history.md#0-turn-0',
+            index: 0,
+            promptGroupId: 'D:\\work\\secret-repo\\.aider.chat.history.md#0-pg-0',
+            timestamp: '2026-11-20T10:00:00.000Z',
+            model: 'claude-sonnet-4-5',
+            promptPreview: 'Inspect D:\\work\\secret-repo auth config',
+            tokens: {
+              input: 1000,
+              output: 200,
+              cacheRead: 0,
+              cacheWrite: 0,
+              total: 1200,
+              accuracy: 'estimated',
+            },
+            costUsd: 0.01,
+            costSource: 'pricing-table',
+            toolCalls: [
+              {
+                id: 'D:\\work\\secret-repo\\.aider.chat.history.md#0-t0-tc0',
+                name: 'read',
+                normalizedAction: 'read',
+                target: 'D:\\work\\secret-repo\\src\\auth.ts',
+                status: 'ok',
+              },
+            ],
+          },
+        ],
+        sourceFiles: ['D:\\work\\secret-repo\\.aider.chat.history.md'],
+        warnings: [
+          {
+            parserId: 'aider',
+            code: 'estimated-tokens',
+            message:
+              'Aider session in D:\\work\\secret-repo (project secret-repo) had estimated tokens; check application defaults.',
+            sourceFile: 'D:\\work\\secret-repo\\.aider.chat.history.md',
+          },
+        ],
+      });
+
+      const claudeSession = makeSession({
+        id: 'sess-claude-encoded',
+        externalId: 'cc-1',
+        agent: 'claude-code',
+        projectPath: '/Users/alice/work/client-app',
+        projectName: 'client-app',
+        turns: [
+          {
+            id: 'cc-t1',
+            index: 0,
+            promptGroupId: 'cc-pg-1',
+            timestamp: '2026-11-20T10:00:00.000Z',
+            model: 'claude-sonnet-4-5',
+            promptPreview: 'Inspect client-app routes',
+            tokens: {
+              input: 1000,
+              output: 200,
+              cacheRead: 500,
+              cacheWrite: 0,
+              total: 1700,
+              accuracy: 'exact',
+            },
+            costUsd: 0.00615,
+            costSource: 'pricing-table',
+            toolCalls: [
+              {
+                id: 'cc-tc-1',
+                name: 'Read',
+                normalizedAction: 'read',
+                target: '/Users/alice/work/client-app/src/index.ts',
+                status: 'ok',
+              },
+              {
+                id: 'cc-tc-2',
+                name: 'Bash',
+                normalizedAction: 'shell',
+                target: 'npm test -- --token=supersecret',
+                status: 'error',
+                errorSnippet: 'Error in /Users/alice/work/client-app/src/index.ts (client-app)',
+              },
+            ],
+          },
+        ],
+        sourceFiles: [
+          '/Users/alice/.claude/projects/-Users-alice-work-client-app/sess.jsonl',
+          'C:\\Users\\alice\\.claude\\projects\\D--work-secret-repo\\sess2.jsonl',
+        ],
+        warnings: [
+          {
+            parserId: 'claude-code',
+            code: 'malformed-line',
+            message:
+              'Bad JSON in /Users/alice/.claude/projects/-Users-alice-work-client-app/sess.jsonl for client-app',
+            sourceFile: '/Users/alice/.claude/projects/-Users-alice-work-client-app/sess.jsonl',
+            line: 4,
+          },
+        ],
+      });
+
+      const codexSession = makeSession({
+        id: 'sess-codex-shell',
+        externalId: 'codex-1',
+        agent: 'codex',
+        projectPath: 'd:/work/secret-repo',
+        projectName: 'secret-repo',
+        turns: [0, 1, 2].map((index) => ({
+          id: `codex-t-${index}`,
+          index,
+          promptGroupId: 'codex-pg-0',
+          timestamp: `2026-11-20T10:0${index}:00.000Z`,
+          model: 'gpt-5-codex',
+          promptPreview: 'Run CLI check on secret-repo',
+          tokens: {
+            input: 2000,
+            output: 200,
+            cacheRead: 0,
+            cacheWrite: 0,
+            total: 2200,
+            accuracy: 'exact',
+          },
+          costUsd: 0.02,
+          costSource: 'pricing-table',
+          toolCalls: [
+            {
+              id: `codex-tc-${index}`,
+              name: 'shell',
+              normalizedAction: 'shell',
+              target: 'node dist/cli.js --token=supersecret',
+              status: 'error',
+              errorSnippet:
+                'Command failed inside D:\\work\\secret-repo (secret-repo): node dist/cli.js --token=supersecret',
+            },
+          ],
+        })),
+        sourceFiles: ['~/.codex/sessions/rollout-1.jsonl'],
+      });
+
+      const cursorSession = makeSession({
+        id: 'sess-cursor-search',
+        externalId: 'comp-app-1',
+        agent: 'cursor',
+        projectPath: 'd:/work/app',
+        projectName: 'app',
+        turns: [0, 1, 2].map((index) => ({
+          id: `cur-t-${index}`,
+          index,
+          promptGroupId: 'cur-pg-0',
+          timestamp: `2026-11-20T11:0${index}:00.000Z`,
+          model: 'composer-2.5',
+          promptPreview: 'Search app routes',
+          tokens: {
+            input: 1500,
+            output: 150,
+            cacheRead: 0,
+            cacheWrite: 0,
+            total: 1650,
+            accuracy: 'estimated',
+          },
+          costUsd: 0.01,
+          costSource: 'estimated-model',
+          toolCalls: [
+            {
+              id: `cur-tc-${index}`,
+              name: 'ripgrep_raw_search',
+              normalizedAction: 'search',
+              target: 'pytest tests/foo.py',
+              status: 'ok',
+            },
+          ],
+        })),
+        sourceFiles: ['C:\\Users\\alice\\AppData\\Roaming\\Cursor\\User\\globalStorage\\state.vscdb'],
+      });
+
+      const allSessions = [aiderSession, claudeSession, codexSession, cursorSession];
+      const allFindings = auditSessions(allSessions);
+      const { sessions, findings } = redactAll(allSessions, allFindings);
+
+      const standaloneWarnings: ParseWarning[] = [
+        ...aiderSession.warnings,
+        ...claudeSession.warnings,
+        {
+          parserId: 'cursor',
+          code: 'io-error',
+          message: 'Locked DB at D:\\work\\orphan-secret\\state.vscdb for secret-repo',
+          sourceFile: 'D:\\work\\orphan-secret\\state.vscdb',
+        },
+      ];
+      const redactedWarnings = redactStandaloneWarnings(standaloneWarnings, allSessions, sessions);
+
+      expect(redactSourcePath('~/.claude/projects/-Users-alice-work-client-app/sess.jsonl')).toMatch(
+        /^~\/\.claude\/projects\/project-[a-f0-9]{6}\/sess\.jsonl$/,
+      );
+
+      // Defense-in-depth scrubbed path-containing identifiers
+      const redAider = sessions[0]!;
+      expect(redAider.externalId).toMatch(/^id-[a-f0-9]{12}$/);
+      expect(redAider.parentExternalId).toMatch(/^id-[a-f0-9]{12}$/);
+      expect(redAider.turns[0]!.id).toMatch(/^id-[a-f0-9]{12}$/);
+      expect(redAider.turns[0]!.promptGroupId).toMatch(/^id-[a-f0-9]{12}$/);
+      expect(redAider.turns[0]!.toolCalls[0]!.id).toMatch(/^id-[a-f0-9]{12}$/);
+
+      // Word boundaries do not mangle "application" when projectName is "app" or "secret-repo"
+      expect(redAider.warnings[0]!.message).toContain('application');
+
+      // Shell retry-loop finding hashed as cmd-<hash>
+      const shellFinding = findings.find((f) => f.sessionId === 'sess-codex-shell');
+      expect(shellFinding).toBeDefined();
+      expect(shellFinding!.target).toMatch(/^cmd-[a-f0-9]{8}$/);
+
+      // Standalone redactFinding also hashes multi-token shell commands instead of treating them as paths
+      const standaloneShellFinding: AuditFinding = {
+        id: 'f-standalone-shell',
+        ruleId: 'retry-loop',
+        severity: 'warn',
+        sessionId: 'unknown-sess',
+        agent: 'codex',
+        projectName: 'secret-repo',
+        title: 'Retry loop (3x): node dist/cli.js --token=supersecret',
+        summary: '3 consecutive failing tool calls on node dist/cli.js --token=supersecret in secret-repo.',
+        turnIndices: [0, 1, 2],
+        target: 'node dist/cli.js --token=supersecret',
+        occurrences: 3,
+        estimatedWastedTokens: 1000,
+        estimatedWastedUsd: 0.01,
+        accuracy: 'exact',
+        recommendation: 'Inspect node dist/cli.js --token=supersecret in secret-repo.',
+      };
+      const redStandalone = redactFinding(standaloneShellFinding);
+      expect(redStandalone.target).toMatch(/^cmd-[a-f0-9]{8}$/);
+      expect(JSON.stringify(redStandalone)).not.toContain('supersecret');
+      expect(JSON.stringify(redStandalone)).not.toContain('dist/cli.js');
+      expect(JSON.stringify(redStandalone)).not.toContain('secret-repo');
+
+      const standalonePytestFinding: AuditFinding = {
+        id: 'f-standalone-pytest',
+        ruleId: 'retry-loop',
+        severity: 'warn',
+        sessionId: 'unknown-sess',
+        agent: 'codex',
+        projectName: 'secret-repo',
+        title: 'Retry loop (3x): pytest tests/foo.py',
+        summary: '3 consecutive failing tool calls on pytest tests/foo.py in secret-repo.',
+        turnIndices: [0, 1, 2],
+        target: 'pytest tests/foo.py',
+        occurrences: 3,
+        estimatedWastedTokens: 1000,
+        estimatedWastedUsd: 0.01,
+        accuracy: 'exact',
+        recommendation: 'Inspect pytest tests/foo.py in secret-repo.',
+      };
+      const redPytest = redactFinding(standalonePytestFinding);
+      expect(redPytest.target).toMatch(/^cmd-[a-f0-9]{8}$/);
+      expect(JSON.stringify(redPytest)).not.toContain('pytest tests/foo.py');
+      expect(JSON.stringify(redPytest)).not.toContain('tests/foo.py');
+      expect(JSON.stringify(redPytest)).not.toContain('secret-repo');
+
+      const serialized = JSON.stringify({ sessions, findings, redactedWarnings });
+      for (const forbidden of [
+        'alice',
+        'secret-repo',
+        'client-app',
+        'orphan-secret',
+        'D:\\work',
+        'd:/work',
+        'supersecret',
+        'dist/cli.js',
+        'pytest tests/foo.py',
+        '-Users-alice-work-client-app',
+        'D--work-secret-repo',
+      ]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+    });
+
+    it('redacts real parsed Aider + Claude + Codex + Cursor sessions and warnings end-to-end with zero raw leakage', async () => {
+      const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'la-e2e-redact-'));
+      try {
+        const homeDir = path.join(tmpRoot, 'home');
+        const cacheHome = path.join(tmpRoot, 'cache');
+        const configHome = path.join(tmpRoot, 'config');
+        const scanRoot = path.join(tmpRoot, 'work');
+        const aiderRepo = path.join(scanRoot, 'secret-aider-repo');
+        const claudeDir = path.join(homeDir, '.claude', 'projects', '-Users-alice-work-secret-claude');
+        const codexDir = path.join(homeDir, '.codex', 'sessions', '2026', '11', '26');
+        const cursorStorage = path.join(configHome, 'Cursor', 'User', 'globalStorage');
+
+        await fs.mkdir(aiderRepo, { recursive: true });
+        await fs.mkdir(claudeDir, { recursive: true });
+        await fs.mkdir(codexDir, { recursive: true });
+        await fs.mkdir(cursorStorage, { recursive: true });
+
+        await fs.writeFile(
+          path.join(aiderRepo, '.aider.chat.history.md'),
+          [
+            '# aider chat started at 2026-11-26 09:00:00',
+            '',
+            '#### Refactor secret-aider-repo token validator',
+            '',
+            'Updated src/validator.ts.',
+            '',
+          ].join('\n'),
+          'utf8',
+        );
+
+        await fs.writeFile(
+          path.join(claudeDir, 'sess-cc-e2e.jsonl'),
+          [
+            JSON.stringify({
+              type: 'user',
+              uuid: 'u1',
+              sessionId: 'sess-cc-e2e',
+              cwd: 'D:\\work\\secret-claude-repo',
+              timestamp: '2026-11-26T10:00:00.000Z',
+              message: { role: 'user', content: 'Audit secret-claude-repo auth' },
+            }),
+            '{not valid json',
+            JSON.stringify({
+              type: 'assistant',
+              uuid: 'a1',
+              sessionId: 'sess-cc-e2e',
+              cwd: 'D:\\work\\secret-claude-repo',
+              timestamp: '2026-11-26T10:00:02.000Z',
+              message: {
+                id: 'msg_cc_1',
+                role: 'assistant',
+                model: 'claude-sonnet-4-5',
+                content: [
+                  {
+                    type: 'tool_use',
+                    id: 'tu_1',
+                    name: 'Read',
+                    input: { file_path: 'D:\\work\\secret-claude-repo\\src\\auth.ts' },
+                  },
+                ],
+                usage: {
+                  input_tokens: 500,
+                  output_tokens: 50,
+                  cache_read_input_tokens: 0,
+                  cache_creation_input_tokens: 0,
+                },
+              },
+            }),
+          ].join('\n'),
+          'utf8',
+        );
+
+        const codexLines: string[] = [
+          JSON.stringify({
+            timestamp: '2026-11-26T11:00:00.000Z',
+            type: 'session_meta',
+            payload: { id: 'codex-e2e-1', cwd: 'D:\\work\\secret-codex-repo' },
+          }),
+          JSON.stringify({
+            timestamp: '2026-11-26T11:00:01.000Z',
+            type: 'event_msg',
+            payload: { type: 'user_message', message: 'Run secret-codex-repo tests' },
+          }),
+          JSON.stringify({
+            timestamp: '2026-11-26T11:00:02.000Z',
+            type: 'turn_context',
+            payload: { model: 'gpt-5-codex' },
+          }),
+        ];
+        for (let i = 0; i < 3; i += 1) {
+          const callId = `call_e2e_${i}`;
+          codexLines.push(
+            JSON.stringify({
+              timestamp: `2026-11-26T11:0${i + 1}:00.000Z`,
+              type: 'response_item',
+              payload: {
+                type: 'function_call',
+                name: 'shell',
+                call_id: callId,
+                arguments: JSON.stringify({ command: 'node dist/cli.js --token=supersecret' }),
+              },
+            }),
+            JSON.stringify({
+              timestamp: `2026-11-26T11:0${i + 1}:01.000Z`,
+              type: 'response_item',
+              payload: {
+                type: 'function_call_output',
+                call_id: callId,
+                output: JSON.stringify({
+                  exit_code: 1,
+                  stderr: 'Failed inside D:\\work\\secret-codex-repo (secret-codex-repo)',
+                }),
+              },
+            }),
+            JSON.stringify({
+              timestamp: `2026-11-26T11:0${i + 1}:02.000Z`,
+              type: 'event_msg',
+              payload: {
+                type: 'token_count',
+                info: {
+                  total_token_usage: {
+                    input_tokens: (i + 1) * 1000,
+                    cached_input_tokens: 0,
+                    output_tokens: (i + 1) * 100,
+                    reasoning_output_tokens: 0,
+                    total_tokens: (i + 1) * 1100,
+                  },
+                  last_token_usage: {
+                    input_tokens: 1000,
+                    cached_input_tokens: 0,
+                    output_tokens: 100,
+                    reasoning_output_tokens: 0,
+                    total_tokens: 1100,
+                  },
+                },
+              },
+            }),
+          );
+        }
+        await fs.writeFile(path.join(codexDir, 'rollout-e2e.jsonl'), codexLines.join('\n'), 'utf8');
+
+        const dbPath = path.join(cursorStorage, 'state.vscdb');
+        const db = new DatabaseSync(dbPath);
+        try {
+          db.exec('CREATE TABLE IF NOT EXISTS cursorDiskKV (key TEXT PRIMARY KEY, value BLOB);');
+          const stmt = db.prepare('INSERT OR REPLACE INTO cursorDiskKV (key, value) VALUES (?, ?)');
+          stmt.run(
+            'composerData:cur-e2e-1',
+            JSON.stringify({
+              composerId: 'cur-e2e-1',
+              createdAt: '2026-11-26T12:00:00.000Z',
+              modelConfig: { modelName: 'composer-2.5' },
+              trackedGitRepos: ['D:\\work\\secret-cursor-repo'],
+            }),
+          );
+          stmt.run(
+            'bubbleId:cur-e2e-1:b1',
+            JSON.stringify({
+              type: 1,
+              createdAt: '2026-11-26T12:00:01.000Z',
+              text: 'Inspect secret-cursor-repo state',
+            }),
+          );
+          stmt.run(
+            'bubbleId:cur-e2e-1:b2',
+            JSON.stringify({
+              type: 2,
+              createdAt: '2026-11-26T12:00:02.000Z',
+              tokenCount: { inputTokens: 0, outputTokens: 0 },
+              text: 'Inspected.',
+            }),
+          );
+        } finally {
+          db.close();
+        }
+
+        const scan = await scanLocalSessions({
+          scanDirs: [scanRoot],
+          homeDir,
+          platform: 'linux',
+          env: {
+            XDG_CACHE_HOME: cacheHome,
+            XDG_CONFIG_HOME: configHome,
+          },
+        });
+        expect(scan.sessions).toHaveLength(4);
+
+        const rawFindings = auditSessions(scan.sessions);
+        const { sessions, findings } = redactAll(scan.sessions, rawFindings);
+        const warnings = redactStandaloneWarnings(scan.warnings, scan.sessions, sessions);
+
+        const aiderRedacted = sessions.find((s) => s.agent === 'aider')!;
+        expect(aiderRedacted.externalId).toMatch(/^aider-[a-f0-9]{12}#0$/);
+        expect(aiderRedacted.externalId).not.toContain('secret-aider-repo');
+
+        const codexFinding = findings.find((f) => f.agent === 'codex' && f.ruleId === 'retry-loop')!;
+        expect(codexFinding).toBeDefined();
+        expect(codexFinding.target).toMatch(/^cmd-[a-f0-9]{8}$/);
+
+        const serialized = JSON.stringify({ sessions, findings, warnings });
+        for (const forbidden of [
+          'alice',
+          'secret-aider-repo',
+          'secret-claude-repo',
+          'secret-codex-repo',
+          'secret-cursor-repo',
+          'secret-claude',
+          '-Users-alice-work-secret-claude',
+          'supersecret',
+          'dist/cli.js',
+          'D:\\work',
+          'd:/work',
+          'Audit secret-claude-repo',
+          'Refactor secret-aider-repo',
+          'Run secret-codex-repo',
+          'Inspect secret-cursor-repo',
+        ]) {
+          expect(serialized).not.toContain(forbidden);
+        }
+      } finally {
+        await fs.rm(tmpRoot, { recursive: true, force: true });
+      }
     });
   });
 

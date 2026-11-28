@@ -101,8 +101,14 @@ describe('aiderParser & registry', () => {
     expect(session1).toBeDefined();
     expect(session2).toBeDefined();
 
-    // Deterministic unique IDs across sessions in the same history file
+    // Deterministic unique IDs across sessions in the same history file, without raw sourcePath leaks
     expect(session1!.id).not.toBe(session2!.id);
+    expect(session1!.externalId).toMatch(/^aider-[a-f0-9]{12}#0$/);
+    expect(session2!.externalId).toMatch(/^aider-[a-f0-9]{12}#1$/);
+    expect(session1!.externalId).not.toContain('fixtures');
+    expect(session1!.turns[0]!.id).not.toContain('fixtures');
+    expect(session1!.turns[0]!.promptGroupId).not.toContain('fixtures');
+    expect(session1!.turns[0]!.toolCalls[0]!.id).not.toContain('fixtures');
     const repeat = await aiderParser.parse(await sourceFor(historyPath), parseCtx);
     expect(repeat.sessions[0]!.id).toBe(session1!.id);
     expect(repeat.sessions[1]!.id).toBe(session2!.id);
@@ -228,6 +234,53 @@ describe('aiderParser & registry', () => {
       expect(session.costUsd).toBeGreaterThan(0);
 
       expect(scan.warnings.some((w) => w.code === 'malformed-line' && w.line === 3)).toBe(true);
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not backtrack session-only Cost footers into bogus partial reportedCostUsd values', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'la-aider-cost-'));
+    try {
+      const historyPath = path.join(tmpRoot, '.aider.chat.history.md');
+      await fs.writeFile(
+        historyPath,
+        [
+          '# aider chat started at 2026-11-26 10:00:00',
+          '',
+          '#### Check session-only cost 1.25',
+          '',
+          'Done.',
+          '',
+          '> Tokens: 10k sent, 500 received. Cost: $1.25 session.',
+          '',
+          '#### Check session-only cost 0.05',
+          '',
+          'Done again.',
+          '',
+          '> Tokens: 10k sent, 500 received. Cost: $0.05 session.',
+          '',
+          '#### Check explicit message cost alongside session cost',
+          '',
+          'Done with message cost.',
+          '',
+          '> Tokens: 10k sent, 500 received. Cost: $0.04 message, $1.29 session.',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const result = await aiderParser.parse(await sourceFor(historyPath), parseCtx);
+      expect(result.sessions).toHaveLength(1);
+      const turns = result.sessions[0]!.turns;
+      expect(turns).toHaveLength(3);
+
+      expect(turns[0]!.reportedCostUsd).toBeUndefined();
+      expect(turns[0]!.costSource).toBe('unpriced');
+      expect(turns[1]!.reportedCostUsd).toBeUndefined();
+      expect(turns[1]!.costSource).toBe('unpriced');
+      expect(turns[2]!.reportedCostUsd).toBeCloseTo(0.04, 6);
+      expect(turns[2]!.costSource).toBe('reported');
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }

@@ -3,7 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAuditorServer } from '../../src/server/app.js';
 
 interface RawResponse {
@@ -349,5 +349,100 @@ describe('local auditor HTTP server', () => {
     expect([404, 503]).toContain(noWebRes.status);
     const noWebBody = await noWebRes.text();
     expect(noWebBody.toLowerCase()).toContain('dist/web');
+  });
+
+  it('enforces redaction across all API endpoints when redact: true even without ?redact=1', async () => {
+    const instance = createAuditorServer({ port: 0, isDemo: true, redact: true });
+    runningServers.push(instance);
+    const { url } = await instance.start();
+
+    const overviewRes = await fetch(`${url}/api/overview`);
+    expect(overviewRes.status).toBe(200);
+    const overviewRaw = await overviewRes.text();
+    expect(overviewRaw).not.toContain('api-gateway');
+    expect(overviewRaw).not.toContain('checkout-web');
+    expect(overviewRaw).not.toContain('ml-pipeline');
+    expect(overviewRaw).not.toContain('/Users/demo');
+    const overview = JSON.parse(overviewRaw) as {
+      isRedacted?: boolean;
+      byProject: Array<{ projectPath: string; projectName: string }>;
+    };
+    expect(overview.isRedacted).toBe(true);
+    for (const p of overview.byProject) {
+      expect(p.projectPath).toMatch(/^\[project-\d+\]$/);
+      expect(p.projectName).toMatch(/^project-[0-9a-f]{6}$/);
+    }
+
+    // Even explicit ?redact=0 cannot bypass server-level redact: true
+    const sessionsRes = await fetch(`${url}/api/sessions?redact=0`);
+    expect(sessionsRes.status).toBe(200);
+    const sessionsRaw = await sessionsRes.text();
+    expect(sessionsRaw).not.toContain('api-gateway');
+    expect(sessionsRaw).not.toContain('/Users/demo');
+
+    const detailRes = await fetch(`${url}/api/sessions/demo-claude-repeated-read`);
+    expect(detailRes.status).toBe(200);
+    const detailRaw = await detailRes.text();
+    expect(detailRaw).not.toContain('Audit JWT verification');
+    expect(detailRaw).not.toContain('/Users/demo');
+  });
+
+  it('redacts non-home paths and standalone project names in /api/overview and /api/parsers warnings', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'la-srv-redact-'));
+    tempDirs.push(tmpDir);
+    const repoDir = path.join(tmpDir, 'secret-client-repo');
+    await fs.mkdir(repoDir, { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, '.aider.chat.history.md'),
+      [
+        '# aider chat started at 2026-11-26 10:00:00',
+        '',
+        '#### Fix secret-client-repo issue',
+        '',
+        'Updated src/app.ts.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const instance = createAuditorServer({
+      port: 0,
+      scanDirs: [tmpDir],
+      noCache: true,
+    });
+    runningServers.push(instance);
+    const { url } = await instance.start();
+
+    const overviewRes = await fetch(`${url}/api/overview?redact=1`);
+    expect(overviewRes.status).toBe(200);
+    const overviewRaw = await overviewRes.text();
+    expect(overviewRaw).not.toContain('secret-client-repo');
+    expect(overviewRaw).not.toContain(tmpDir.replace(/\\/g, '/'));
+
+    const parsersRes = await fetch(`${url}/api/parsers?agent=aider&redact=1`);
+    expect(parsersRes.status).toBe(200);
+    const parsersRaw = await parsersRes.text();
+    expect(parsersRaw).not.toContain('secret-client-repo');
+    expect(parsersRaw).not.toContain(tmpDir.replace(/\\/g, '/'));
+  });
+
+  it('evaluates demo ?since=7d relative to DEMO_REFERENCE_DATE even with future system time', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2028-06-01T00:00:00.000Z'),
+    });
+    try {
+      const instance = createAuditorServer({ port: 0, isDemo: true });
+      runningServers.push(instance);
+      const { url } = await instance.start();
+
+      const res = await fetch(`${url}/api/overview?since=7d`);
+      expect(res.status).toBe(200);
+      const overview = (await res.json()) as { isDemo: boolean; totals: { sessions: number } };
+      expect(overview.isDemo).toBe(true);
+      expect(overview.totals.sessions).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

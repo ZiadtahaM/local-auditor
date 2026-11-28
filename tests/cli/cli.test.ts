@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runCli, type CliIO } from '../../src/cli/commands.js';
 import type { AuditFinding, OverviewMetrics, ParserStatus, SessionSummary } from '../../src/core/types.js';
 
@@ -280,6 +280,50 @@ describe('local-auditor CLI', () => {
     expect(openedUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     ac2.abort();
     expect(await runPromise2).toBe(0);
+  });
+
+  it('passes redact: true and appends ?redact=1 on ui --demo --redact', async () => {
+    const ac = new AbortController();
+    let openedUrl = '';
+    const cap = createCaptureIO({
+      signal: ac.signal,
+      openBrowser: async (url) => {
+        openedUrl = url;
+      },
+    });
+
+    const runPromise = runCli(['ui', '--demo', '--redact', '--port', '0'], cap.io);
+    await waitUntil(() => openedUrl.length > 0);
+    expect(openedUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?redact=1$/);
+
+    const baseUrl = openedUrl.replace(/\/\?redact=1$/, '');
+    const overviewRes = await fetch(`${baseUrl}/api/overview`);
+    expect(overviewRes.status).toBe(200);
+    const overviewText = await overviewRes.text();
+    expect(overviewText).not.toContain('api-gateway');
+    expect(overviewText).not.toContain('/Users/demo');
+    const overview = JSON.parse(overviewText) as OverviewMetrics;
+    expect(overview.isRedacted).toBe(true);
+
+    ac.abort();
+    expect(await runPromise).toBe(0);
+  });
+
+  it('keeps --demo --since 7d working even when wall-clock date is far in the future', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2028-06-01T00:00:00.000Z'),
+    });
+    try {
+      const cap = createCaptureIO();
+      const exitCode = await runCli(['--demo', '--since', '7d', '--json'], cap.io);
+      expect(exitCode).toBe(0);
+      const parsed = JSON.parse(cap.getStdout()) as OverviewMetrics;
+      expect(parsed.isDemo).toBe(true);
+      expect(parsed.totals.sessions).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns exit code 1 with error on stderr when --pricing points to a missing or malformed file', async () => {

@@ -10,7 +10,7 @@ import type {
   Turn,
 } from './types.js';
 
-const DEFAULT_DEMO_REFERENCE_DATE = new Date('2026-11-27T12:00:00.000Z');
+export const DEMO_REFERENCE_DATE = new Date('2026-11-27T12:00:00.000Z');
 const PRICING_JSON_URL = new URL('./pricing.json', import.meta.url);
 
 let cachedBundledCatalog: PricingCatalog | null = null;
@@ -147,7 +147,7 @@ function buildDemoSession(
  * Generates a 100% deterministic 14-day synthetic dataset covering 3 projects,
  * all 4 v1 agents, exact & estimated accuracy, and all 4 audit rule triggers.
  */
-export function createDemoSessions(referenceDate: Date = DEFAULT_DEMO_REFERENCE_DATE): Session[] {
+export function createDemoSessions(referenceDate: Date = DEMO_REFERENCE_DATE): Session[] {
   const catalog = getBundledCatalog();
   const ref = new Date(referenceDate.getTime());
 

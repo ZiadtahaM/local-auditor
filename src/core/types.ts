@@ -175,6 +175,7 @@ export interface OverviewMetrics {
   topFindings: AuditFinding[];
   warnings: ParseWarning[];
   isDemo: boolean;
+  isRedacted?: boolean;
 }
 
 export interface SessionSummary {

@@ -15,6 +15,7 @@ interface FilterBarProps {
   onChangeFilters: (next: DashboardFilters) => void;
   projects: string[];
   isDemo: boolean;
+  redactLocked?: boolean;
   rescanning: boolean;
   onRescan: () => void;
   sessionsCount?: number;
@@ -35,6 +36,7 @@ export function FilterBar({
   onChangeFilters,
   projects,
   isDemo,
+  redactLocked = false,
   rescanning,
   onRescan,
   sessionsCount,
@@ -133,14 +135,23 @@ export function FilterBar({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onChangeFilters({ ...filters, redact: !filters.redact })}
+              onClick={() => {
+                if (!redactLocked) {
+                  onChangeFilters({ ...filters, redact: !filters.redact });
+                }
+              }}
+              disabled={redactLocked}
               aria-pressed={filters.redact}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                 filters.redact
                   ? 'border-violet-500/50 bg-violet-500/15 text-violet-200 shadow-sm'
                   : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-              }`}
-              title="Mask project names, file paths, and prompt previews (?redact=1)"
+              } ${redactLocked ? 'cursor-not-allowed opacity-90' : ''}`}
+              title={
+                redactLocked
+                  ? 'Privacy Mode locked ON by --redact flag'
+                  : 'Mask project names, file paths, and prompt previews (?redact=1)'
+              }
             >
               <svg
                 viewBox="0 0 20 20"
