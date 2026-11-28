@@ -238,10 +238,25 @@ function parseLimitFlag(rawLimit: string | undefined): number | undefined {
   return limit;
 }
 
+const SAFE_LOCAL_UI_URL_RE = /^http:\/\/127\.0\.0\.1:(\d{1,5})(?:\/\?redact=1)?$/;
+
+export function isSafeLocalUiUrl(rawUrl: string): boolean {
+  const match = SAFE_LOCAL_UI_URL_RE.exec(rawUrl);
+  if (!match) {
+    return false;
+  }
+  const port = Number(match[1]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 async function openDefaultBrowser(url: string): Promise<void> {
+  if (!isSafeLocalUiUrl(url)) {
+    throw new Error(`Refusing to open non-local or unsafe URL: ${url}`);
+  }
+
   const child =
     process.platform === 'win32'
-      ? spawn('cmd', ['/c', 'start', '', url], {
+      ? spawn('explorer.exe', [url], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,

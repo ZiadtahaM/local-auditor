@@ -372,7 +372,30 @@ function parseCodexToolOutput(
   };
 }
 
-async function collectRolloutFiles(rootDir: string, out: DiscoveredSource[]): Promise<void> {
+const MAX_DISCOVERY_DEPTH = 10;
+
+async function collectRolloutFiles(
+  rootDir: string,
+  out: DiscoveredSource[],
+  depth = 0,
+  visitedDirs: Set<string> = new Set(),
+): Promise<void> {
+  if (depth > MAX_DISCOVERY_DEPTH) {
+    return;
+  }
+
+  let canonicalDir: string;
+  try {
+    canonicalDir = await fsp.realpath(rootDir);
+  } catch {
+    return;
+  }
+  const visitKey = process.platform === 'win32' ? canonicalDir.toLowerCase() : canonicalDir;
+  if (visitedDirs.has(visitKey)) {
+    return;
+  }
+  visitedDirs.add(visitKey);
+
   let entries: fs.Dirent[];
   try {
     entries = await fsp.readdir(rootDir, { withFileTypes: true });
@@ -381,18 +404,23 @@ async function collectRolloutFiles(rootDir: string, out: DiscoveredSource[]): Pr
   }
 
   for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      continue;
+    }
     const fullPath = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      await collectRolloutFiles(fullPath, out);
+      await collectRolloutFiles(fullPath, out, depth + 1, visitedDirs);
     } else if (entry.isFile() && /^rollout-.*\.jsonl$/i.test(entry.name)) {
       try {
         const stat = await fsp.stat(fullPath);
-        out.push({
-          path: fullPath,
-          kind: 'file',
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-        });
+        if (stat.isFile()) {
+          out.push({
+            path: fullPath,
+            kind: 'file',
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+          });
+        }
       } catch {
         // Ignore transient or unreadable files during discovery.
       }

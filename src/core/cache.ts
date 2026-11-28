@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getCacheDir, normalizePath } from './paths.js';
 import type { AgentId, ParseWarning, Session } from './types.js';
+
+const FORBIDDEN_CACHE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export interface CacheSource {
   path: string;
@@ -74,6 +77,9 @@ export class SessionCache {
       }
 
       for (const [key, entry] of Object.entries(parsed.entries)) {
+        if (FORBIDDEN_CACHE_KEYS.has(key)) {
+          continue;
+        }
         if (
           isRecord(entry) &&
           typeof entry.mtimeMs === 'number' &&
@@ -146,17 +152,20 @@ export class SessionCache {
       return;
     }
 
-    await fs.mkdir(this.cacheDir, { recursive: true });
+    await fs.mkdir(this.cacheDir, { recursive: true, mode: 0o700 });
+    await fs.chmod(this.cacheDir, 0o700).catch(() => undefined);
 
     const payload: CacheFilePayload = {
       version: 1,
       entries: Object.fromEntries(this.entries.entries()),
     };
 
-    const tempPath = `${this.filePath}.tmp.${process.pid}`;
+    const tempPath = `${this.filePath}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
     try {
-      await fs.writeFile(tempPath, JSON.stringify(payload), 'utf8');
+      await fs.writeFile(tempPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+      await fs.chmod(tempPath, 0o600).catch(() => undefined);
       await fs.rename(tempPath, this.filePath);
+      await fs.chmod(this.filePath, 0o600).catch(() => undefined);
       this.dirty = false;
     } catch (err) {
       await fs.rm(tempPath, { force: true }).catch(() => undefined);

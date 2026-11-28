@@ -44,22 +44,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const FORBIDDEN_PRICING_KEYS = new Set([
+  '__proto__',
+  'prototype',
+  'constructor',
+  'tostring',
+  'valueof',
+  'hasownproperty',
+]);
+
 function mergePricingEntries(
   base: PricingCatalog,
   overrides: Record<string, unknown>,
 ): PricingCatalog {
-  const merged: PricingCatalog = {};
+  const merged = Object.create(null) as PricingCatalog;
   for (const [key, rates] of Object.entries(base)) {
-    merged[key] = { ...rates };
+    if (!FORBIDDEN_PRICING_KEYS.has(key)) {
+      merged[key] = { ...rates };
+    }
   }
 
   for (const [rawKey, rawValue] of Object.entries(overrides)) {
-    if (rawKey.startsWith('_') || rawKey.startsWith('$') || !isRecord(rawValue)) {
+    if (
+      rawKey.startsWith('_') ||
+      rawKey.startsWith('$') ||
+      FORBIDDEN_PRICING_KEYS.has(rawKey.trim().toLowerCase()) ||
+      !isRecord(rawValue)
+    ) {
       continue;
     }
 
     const normalizedKey = normalizeModelName(rawKey);
-    if (!normalizedKey || normalizedKey === 'unknown') {
+    if (!normalizedKey || normalizedKey === 'unknown' || FORBIDDEN_PRICING_KEYS.has(normalizedKey)) {
       continue;
     }
 
@@ -71,16 +87,24 @@ function mergePricingEntries(
     };
 
     const next: ModelPricing = { ...existing };
-    if (typeof rawValue.input === 'number' && Number.isFinite(rawValue.input)) {
+    if (typeof rawValue.input === 'number' && Number.isFinite(rawValue.input) && rawValue.input >= 0) {
       next.input = rawValue.input;
     }
-    if (typeof rawValue.output === 'number' && Number.isFinite(rawValue.output)) {
+    if (typeof rawValue.output === 'number' && Number.isFinite(rawValue.output) && rawValue.output >= 0) {
       next.output = rawValue.output;
     }
-    if (typeof rawValue.cacheRead === 'number' && Number.isFinite(rawValue.cacheRead)) {
+    if (
+      typeof rawValue.cacheRead === 'number' &&
+      Number.isFinite(rawValue.cacheRead) &&
+      rawValue.cacheRead >= 0
+    ) {
       next.cacheRead = rawValue.cacheRead;
     }
-    if (typeof rawValue.cacheWrite === 'number' && Number.isFinite(rawValue.cacheWrite)) {
+    if (
+      typeof rawValue.cacheWrite === 'number' &&
+      Number.isFinite(rawValue.cacheWrite) &&
+      rawValue.cacheWrite >= 0
+    ) {
       next.cacheWrite = rawValue.cacheWrite;
     }
     if (typeof rawValue.estimatedModel === 'boolean') {
@@ -128,13 +152,12 @@ function findPricingEntry(
   normalizedModel: string,
   catalog: PricingCatalog,
 ): ModelPricing | undefined {
-  if (normalizedModel === 'unknown') {
+  if (normalizedModel === 'unknown' || FORBIDDEN_PRICING_KEYS.has(normalizedModel)) {
     return undefined;
   }
 
-  const exact = catalog[normalizedModel];
-  if (exact) {
-    return exact;
+  if (Object.hasOwn(catalog, normalizedModel)) {
+    return catalog[normalizedModel];
   }
 
   let bestKey: string | undefined;
@@ -180,7 +203,7 @@ export function calculateTurnCost(
     };
   }
 
-  if (reportedCostUsd !== undefined && Number.isFinite(reportedCostUsd)) {
+  if (reportedCostUsd !== undefined && Number.isFinite(reportedCostUsd) && reportedCostUsd >= 0) {
     return {
       costUsd: reportedCostUsd,
       normalizedModel,

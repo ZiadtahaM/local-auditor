@@ -50,6 +50,18 @@ type SessionSortField = 'cost' | 'date' | 'tokens' | 'findings';
 type SortOrder = 'asc' | 'desc';
 
 const HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost)(?::(\d{1,5}))?$/i;
+const LOCAL_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::(\d{1,5}))?$/i;
+const MAX_URL_LENGTH = 4096;
+
+const SECURITY_HEADERS: Record<string, string> = {
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -97,21 +109,58 @@ function resolveDefaultStaticDir(): string {
   return path.resolve(process.cwd(), 'dist/web');
 }
 
+function isValidLocalPort(rawPort: string | undefined): boolean {
+  if (rawPort === undefined) {
+    return true;
+  }
+  const port = Number(rawPort);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 function isValidLocalHost(hostHeader: string | string[] | undefined): boolean {
   if (typeof hostHeader !== 'string') {
     return false;
   }
-  const trimmed = hostHeader.trim();
-  const match = HOST_HEADER_RE.exec(trimmed);
-  if (!match) {
+  const match = HOST_HEADER_RE.exec(hostHeader.trim());
+  return Boolean(match && isValidLocalPort(match[1]));
+}
+
+function isAllowedCrossOriginRequest(req: http.IncomingMessage): boolean {
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (typeof secFetchSite === 'string' && secFetchSite.trim().toLowerCase() === 'cross-site') {
     return false;
   }
-  if (match[1] !== undefined) {
-    const port = Number(match[1]);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+
+  const originHeader = req.headers.origin;
+  if (Array.isArray(originHeader)) {
+    return false;
+  }
+  if (typeof originHeader === 'string') {
+    const match = LOCAL_ORIGIN_RE.exec(originHeader.trim());
+    if (!match || !isValidLocalPort(match[1])) {
       return false;
     }
   }
+
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    const refererHeader = req.headers.referer;
+    if (Array.isArray(refererHeader)) {
+      return false;
+    }
+    if (typeof refererHeader === 'string') {
+      try {
+        const refUrl = new URL(refererHeader.trim());
+        const match = LOCAL_ORIGIN_RE.exec(refUrl.origin);
+        if (!match || !isValidLocalPort(match[1])) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 
@@ -119,7 +168,11 @@ function inspectRawPath(rawUrl: string): { ok: true; pathname: string } | { ok: 
   const queryIdx = rawUrl.search(/[?#]/);
   const rawPathname = queryIdx === -1 ? rawUrl : rawUrl.slice(0, queryIdx);
 
-  if (!rawPathname.startsWith('/') || rawPathname.includes('\\') || rawPathname.includes('\0')) {
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) {
+    return { ok: false, status: rawPathname.includes('\0') ? 403 : 400 };
+  }
+
+  if (!rawPathname.startsWith('/') || rawPathname.includes('\\')) {
     return { ok: false, status: rawPathname.startsWith('/') ? 403 : 400 };
   }
 
@@ -161,9 +214,9 @@ function isPathInsideRoot(rootDir: string, targetPath: string): boolean {
 function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
   });
   res.end(body);
 }
@@ -176,8 +229,8 @@ function sendText(
   headOnly = false,
 ): void {
   res.writeHead(statusCode, {
+    ...SECURITY_HEADERS,
     'Content-Type': contentType,
-    'X-Content-Type-Options': 'nosniff',
   });
   res.end(headOnly ? undefined : body);
 }
@@ -555,7 +608,7 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
 
       const session = data.sessions.find((s) => s.id === sessionId);
       if (!session) {
-        sendJson(res, 404, { error: `Session not found: ${sessionId}` });
+        sendJson(res, 404, { error: 'Session not found' });
         return;
       }
 
@@ -702,6 +755,11 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
         }
 
         const rawUrl = req.url ?? '/';
+        if (rawUrl.length > MAX_URL_LENGTH) {
+          sendJson(res, 414, { error: 'URI Too Long' });
+          return;
+        }
+
         const pathCheck = inspectRawPath(rawUrl);
         if (!pathCheck.ok) {
           sendJson(res, pathCheck.status, {
@@ -719,6 +777,15 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
         }
 
         const pathname = pathCheck.pathname;
+        const method = (req.method ?? 'GET').toUpperCase();
+        if (
+          (pathname === '/api' || pathname.startsWith('/api/') || (method !== 'GET' && method !== 'HEAD')) &&
+          !isAllowedCrossOriginRequest(req)
+        ) {
+          sendJson(res, 403, { error: 'Forbidden: cross-origin request rejected' });
+          return;
+        }
+
         if (pathname === '/api' || pathname.startsWith('/api/')) {
           await handleApiRequest(req, res, pathname, parsedUrl.searchParams);
           return;
@@ -726,9 +793,12 @@ export function createAuditorServer(opts: ServerOptions = {}): AuditorServer {
 
         await handleStaticRequest(req, res, pathname);
       } catch (err) {
+        process.stderr.write(
+          `[local-auditor] server error: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
         if (!res.headersSent) {
           sendJson(res, 500, {
-            error: err instanceof Error ? err.message : 'Internal Server Error',
+            error: 'Internal Server Error',
           });
         } else {
           res.end();

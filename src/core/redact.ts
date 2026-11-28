@@ -86,6 +86,29 @@ function maskEncodedClaudeProjectSegments(text: string): string {
 }
 
 /**
+ * Scrubs API keys, bearer/JWT tokens, PEM private keys, URL credentials, and
+ * key=value secret assignments from arbitrary log or error strings.
+ */
+export function scrubSecrets(text: string): string {
+  return text
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      '[redacted-secret]',
+    )
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)([^/\s:@'"]+:[^/\s@'"]+)@/gi, '$1[redacted-secret]@')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/gi, '$1[redacted-secret]')
+    .replace(/\b(Basic\s+)[A-Za-z0-9+/=]{12,}/gi, '$1[redacted-secret]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted-secret]')
+    .replace(/\b(?:sk-ant-[A-Za-z0-9_-]{12,}|sk-proj-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{20,})\b/g, '[redacted-secret]')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, '[redacted-secret]')
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16,}|ASIA[0-9A-Z]{16,}|xox[baprs]-[0-9A-Za-z-]{12,})\b/g, '[redacted-secret]')
+    .replace(
+      /((?:--?(?:api[-_]?key|token|secret|password|passwd|auth[-_]?token|private[-_]?key)|[A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY))\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;)'"]+)/gi,
+      '$1[redacted-secret]',
+    );
+}
+
+/**
  * Scrubs Windows, macOS, and Linux home-directory prefixes and encoded Claude project
  * directory segments from arbitrary text.
  */
@@ -304,6 +327,8 @@ function scrubEmbeddedPaths(
     );
     result = result.replace(re, to);
   }
+
+  result = scrubSecrets(result);
 
   return result;
 }

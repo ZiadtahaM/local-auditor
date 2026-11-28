@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -677,11 +678,24 @@ async function queryWithLockFallback(
   });
 
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'local-auditor-cursor-'));
+  await fsp.chmod(tmpDir, 0o700).catch(() => undefined);
+  const cleanupSync = () => {
+    try {
+      fsSync.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup on unexpected exit
+    }
+  };
+  process.once('exit', cleanupSync);
+
   const tempDbPath = path.join(tmpDir, 'state.vscdb');
   try {
     await fsp.copyFile(dbPath, tempDbPath);
+    await fsp.chmod(tempDbPath, 0o600).catch(() => undefined);
     await copyFileIfExists(`${dbPath}-wal`, `${tempDbPath}-wal`);
+    await fsp.chmod(`${tempDbPath}-wal`, 0o600).catch(() => undefined);
     await copyFileIfExists(`${dbPath}-shm`, `${tempDbPath}-shm`);
+    await fsp.chmod(`${tempDbPath}-shm`, 0o600).catch(() => undefined);
 
     let tempDb: SqliteDatabaseLike | undefined;
     try {
@@ -697,6 +711,7 @@ async function queryWithLockFallback(
       }
     }
   } finally {
+    process.off('exit', cleanupSync);
     await fsp.rm(tmpDir, { recursive: true, force: true });
   }
 }
